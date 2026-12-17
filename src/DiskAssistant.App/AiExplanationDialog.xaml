@@ -1,0 +1,14 @@
+<Window x:Class="DiskAssistant.App.AiExplanationDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="AI 解释" Width="700" Height="720" MinWidth="460" MinHeight="450" WindowStartupLocation="CenterOwner" Background="#F7FAF8" ShowInTaskbar="False">
+  <Grid Margin="22"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <StackPanel><TextBlock Text="AI 辅助判断" FontSize="22" FontWeight="SemiBold"/><TextBlock x:Name="Target" Margin="0,8,0,14" TextWrapping="Wrap"/></StackPanel>
+    <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <TextBlock Text="API 基础地址" VerticalAlignment="Center"/><TextBox x:Name="BaseUrl" Grid.Column="1" Margin="0,0,0,7"/>
+      <TextBlock Grid.Row="1" Text="模型名称" VerticalAlignment="Center"/><ComboBox x:Name="Model" Grid.Row="1" Grid.Column="1" IsEditable="True" Padding="8" Margin="0,0,0,7"/>
+      <TextBlock Grid.Row="2" Text="API 密钥" VerticalAlignment="Center"/><PasswordBox x:Name="ApiKey" Grid.Row="2" Grid.Column="1" Padding="10" Margin="0,0,0,7"/>
+      <TextBlock Grid.Row="3" Grid.ColumnSpan="2" Text="发送下方预览中的文件路径、元数据与检查摘要到所填服务。密钥在本次运行期间保留，调用费用按服务账户计费。" FontSize="12" Foreground="#697D70" TextWrapping="Wrap" Margin="0,4,0,12"/>
+    </Grid>
+    <TabControl Grid.Row="2" x:Name="ContentTabs"><TabItem Header="发送内容"><TextBox x:Name="Evidence" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="12"/></TabItem><TabItem Header="AI 建议"><TextBox x:Name="Answer" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="13"/></TabItem></TabControl>
+    <TextBlock Grid.Row="3" x:Name="Status" Text="检查预览后，点击发送并解释。" TextWrapping="Wrap" Margin="0,12" Foreground="#436D57"/>
+    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="关闭" Click="OnClose" Margin="0,0,8,0"/><Button x:Name="SendButton" Content="发送并解释" Style="{StaticResource Primary}" Click="OnSend"/></StackPanel>
+  </Grid>
+</Window>

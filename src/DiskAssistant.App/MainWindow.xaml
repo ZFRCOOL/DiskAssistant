@@ -1,0 +1,631 @@
+<Window x:Class="DiskAssistant.App.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework" xmlns:local="clr-namespace:DiskAssistant.App" Title="磁盘助手" Width="1180" Height="850" MinWidth="980" MinHeight="640" WindowStyle="None" ResizeMode="CanResize" Loaded="OnLoaded" Closing="OnClosing" WindowStartupLocation="CenterScreen">
+  <shell:WindowChrome.WindowChrome><shell:WindowChrome CaptionHeight="48" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="16" UseAeroCaptionButtons="False"/></shell:WindowChrome.WindowChrome>
+  <Border Background="#FAFBFA" CornerRadius="14" BorderBrush="#DCE3DC" BorderThickness="1">
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="196"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+
+      <!-- 左侧极简导航栏 -->
+      <Border Background="#F0F3EF" CornerRadius="14,0,0,14" BorderBrush="#E4E9E2" BorderThickness="0,0,1,0">
+        <Grid Margin="16,0">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel Grid.Row="0" Margin="8,26,0,28">
+            <Border Width="42" Height="42" CornerRadius="12" Background="#D9EADF" HorizontalAlignment="Left" Margin="0,0,0,14">
+              <TextBlock Text="&#xEDA2;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="#2D7958" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="磁盘助手" FontSize="20" FontWeight="SemiBold"/>
+              <TextBlock x:Name="AppVersionText" Text="" FontSize="11" Foreground="#7A8580" VerticalAlignment="Bottom" Margin="7,0,0,3"/>
+            </StackPanel>
+          </StackPanel>
+
+          <StackPanel Grid.Row="1">
+            <TextBlock Text="功能导航" Style="{StaticResource Caption}" Margin="12,0,0,10"/>
+            <RadioButton x:Name="Nav0" Style="{StaticResource Navigation}" GroupName="Pages" IsChecked="True" Tag="0" Checked="OnNavigation">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center"/><TextBlock Text="全盘清理"/></StackPanel>
+            </RadioButton>
+            <RadioButton x:Name="Nav1" Style="{StaticResource Navigation}" GroupName="Pages" Tag="1" Checked="OnNavigation">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEA18;" FontFamily="Segoe MDL2 Assets" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center"/><TextBlock Text="防占 C 盘"/></StackPanel>
+            </RadioButton>
+            <RadioButton x:Name="Nav2" Style="{StaticResource Navigation}" GroupName="Pages" Tag="2" Checked="OnNavigation">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center"/><TextBlock Text="软件卸载"/></StackPanel>
+            </RadioButton>
+            <RadioButton x:Name="Nav3" Style="{StaticResource Navigation}" GroupName="Pages" Tag="3" Checked="OnNavigation">
+              <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE81C;" FontFamily="Segoe MDL2 Assets" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center"/><TextBlock Text="还原与工具"/></StackPanel>
+            </RadioButton>
+          </StackPanel>
+
+          <Border Grid.Row="3" BorderBrush="#DFE6DD" BorderThickness="0,1,0,0" Margin="8,0,8,22" Padding="0,14,0,0">
+            <StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" Foreground="#6E927C" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                <TextBlock Text="全部在本机处理" FontSize="12" FontWeight="Medium" Foreground="#4E6658"/>
+              </StackPanel>
+              <TextBlock Text="先备份再动文件，随时可撤回。" Style="{StaticResource Caption}" FontSize="11" Margin="0,5,0,0"/>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </Border>
+
+      <!-- 右侧工作区 -->
+      <Grid Grid.Column="1" Margin="26,0,26,14">
+        <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/><RowDefinition Height="26"/></Grid.RowDefinitions>
+
+        <Grid Margin="0,0,136,0">
+          <TextBlock x:Name="PageTitle" Text="全盘清理" VerticalAlignment="Center" FontSize="13" Foreground="#778179"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Ellipse Width="6" Height="6" Fill="#5E9A7F" Margin="0,0,7,0"/>
+            <TextBlock x:Name="HeaderStatus" Text="就绪" FontSize="12" Foreground="#7F8A81"/>
+          </StackPanel>
+        </Grid>
+
+        <Grid x:Name="PageHost" Grid.Row="1">
+            <TabControl x:Name="MainTabs" SelectedIndex="0" Style="{StaticResource ContentTabs}" SelectionChanged="OnPageChanged">
+
+              <!-- 页面 0：全盘清理 -->
+              <TabItem Header="全盘清理">
+                <Grid>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+
+                  <!-- 顶部：全盘空间卡片条 + 扫描控制 -->
+                  <Border Grid.Row="0" Style="{StaticResource Card}" Padding="12" Margin="0,2,0,10">
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <ItemsControl x:Name="DriveCardsControl" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Button Tag="{Binding Root}" Click="OnDriveCardClick" Margin="0,0,6,0" Padding="8,7" HorizontalContentAlignment="Stretch"
+                                    Background="{Binding CardBackground}" BorderBrush="{Binding CardBorderBrush}" BorderThickness="{Binding CardBorderThickness}">
+                              <StackPanel>
+                                <DockPanel>
+                                  <TextBlock Text="{Binding FreeShortText}" DockPanel.Dock="Right" FontSize="11" Foreground="#7D8981" Margin="4,0,0,0"/>
+                                  <TextBlock Text="{Binding TitleText}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                </DockPanel>
+                                <ProgressBar Value="{Binding UsedPercent, Mode=OneWay}" Maximum="100" Height="5" Margin="0,5,0,4" Foreground="{Binding BarBrush}" Background="#E6EBE6" BorderThickness="0"/>
+                                <TextBlock Text="{Binding SubText}" FontSize="11.5" Foreground="{Binding FreeTextBrush}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                              </StackPanel>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="DiskScanButton" Content="扫描当前盘" Style="{StaticResource Primary}" Padding="15,9" Click="OnDiskScan"/>
+                        <Button x:Name="PickFolderButton" Content="选文件夹" Padding="11,9" Margin="6,0,0,0" Click="OnPickFolder"/>
+                        <Button x:Name="FastDiskScanButton" Content="极速扫描" Style="{StaticResource Quiet}" Padding="8,9" Margin="4,0,0,0" Click="OnFastDiskScan" ToolTip="以管理员权限重新启动，开启更快的全盘扫描。"/>
+                        <Button x:Name="StopDiskButton" Content="停止" Style="{StaticResource Quiet}" Padding="10,9" Visibility="Collapsed" Click="OnCancel"/>
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
+                  <!-- 模式切换（大户排查 vs 一键清垃圾）+ 状态 -->
+                  <DockPanel Grid.Row="1" Margin="0,0,0,10">
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                      <RadioButton x:Name="SubModeExplorerButton" GroupName="CleanSubModes" Content="大户与分类清理" IsChecked="True" Style="{StaticResource PillRadio}" Padding="13,7" Checked="OnCleanSubModeChanged"/>
+                      <RadioButton x:Name="SubModeCleanButton" GroupName="CleanSubModes" Content="一键清垃圾" Style="{StaticResource PillRadio}" Padding="13,7" Checked="OnCleanSubModeChanged"/>
+                    </StackPanel>
+                    <TextBlock x:Name="DiskStatus" Text="点上方任意磁盘卡片即可切换或扫描。" Style="{StaticResource Caption}" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="12,0,0,0"/>
+                  </DockPanel>
+
+                  <!-- 子视图 A：大户与分类清理 -->
+                  <Grid x:Name="DiskExplorerPanel" Grid.Row="2">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+
+                    <!-- 跨全宽工具栏：6个短胶囊 + 搜索 + 矩形图切换 -->
+                    <Grid Grid.Row="0" Margin="0,0,0,8">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <RadioButton x:Name="FilterFoldersButton" GroupName="DiskFilters" Content="层级浏览" Tag="Folders" IsChecked="True" Style="{StaticResource PillRadio}" Padding="9,5" Checked="OnDiskFilterChanged"/>
+                        <RadioButton x:Name="FilterVideosButton" GroupName="DiskFilters" Content="视频录屏" Tag="Videos" Style="{StaticResource PillRadio}" Padding="9,5" Checked="OnDiskFilterChanged"/>
+                        <RadioButton x:Name="FilterInstallersButton" GroupName="DiskFilters" Content="安装包" Tag="Installers" Style="{StaticResource PillRadio}" Padding="9,5" Checked="OnDiskFilterChanged"/>
+                        <RadioButton x:Name="FilterModelsButton" GroupName="DiskFilters" Content="AI 模型" Tag="AiModels" Style="{StaticResource PillRadio}" Padding="9,5" Checked="OnDiskFilterChanged"/>
+                        <RadioButton x:Name="FilterRecentButton" GroupName="DiskFilters" Content="近期大文件" Tag="RecentLarge" Style="{StaticResource PillRadio}" Padding="9,5" Checked="OnDiskFilterChanged"/>
+                        <RadioButton x:Name="FilterDuplicatesButton" GroupName="DiskFilters" Content="重复大文件" Tag="Duplicates" Style="{StaticResource PillRadio}" Padding="9,5" Margin="0" Checked="OnDiskFilterChanged"/>
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <TextBox x:Name="DiskSearch" Width="128" Padding="9,6" ToolTip="在当前盘中搜索名称或路径" AutomationProperties.Name="搜索当前盘结果" KeyDown="OnDiskSearchKey"/>
+                        <Button Content="搜索" Padding="10,6" Margin="5,0,0,0" Click="OnDiskSearch"/>
+                        <Button x:Name="ToggleMapButton" Content="矩形图" Style="{StaticResource Quiet}" Padding="8,6" Margin="4,0,0,0" Click="OnToggleMapView" ToolTip="切换文件夹空间比例矩形图"/>
+                      </StackPanel>
+                    </Grid>
+
+                    <!-- 面包屑与上层按钮 -->
+                    <Grid Grid.Row="1" Margin="0,0,0,8">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <Button x:Name="DiskUpButton" Content="↑ 上一级" Padding="10,5" FontSize="12" Click="OnDiskUp"/>
+                      <TextBlock x:Name="DiskBreadcrumb" Grid.Column="1" Text="等待扫描或读取缓存" Style="{StaticResource Caption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="10,0"/>
+                      <TextBlock x:Name="DiskFilterSummary" Grid.Column="2" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <!-- 极简 2 栏主体（无目录树！） -->
+                    <Grid Grid.Row="2" MinHeight="220">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="256"/></Grid.ColumnDefinitions>
+
+                      <!-- 左主区：清爽 3 列表格 + 可选矩形图 -->
+                      <Border Grid.Column="0" Style="{StaticResource Card}" Padding="1" ClipToBounds="True">
+                        <Grid>
+                          <DataGrid x:Name="LargeFilesGrid" SelectionChanged="OnLargeFileSelected" MouseDoubleClick="OnDiskOpen" PreviewMouseRightButtonDown="OnLargeFilesGridPreviewMouseRightButtonDown" ContextMenuOpening="OnLargeFilesGridContextMenuOpening" RowHeight="52" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <DataGrid.ContextMenu>
+                              <ContextMenu x:Name="DiskNodeContextMenu">
+                                <MenuItem x:Name="CtxDiskPathHeader" IsEnabled="False" ToolTipService.ShowOnDisabled="True">
+                                  <MenuItem.Header>
+                                    <TextBlock x:Name="CtxDiskPathText" Foreground="#202B28" FontSize="11.5" MaxWidth="420" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                  </MenuItem.Header>
+                                </MenuItem>
+                                <Separator/>
+                                <MenuItem x:Name="CtxDiskOpenFolder" Header="打开实际文件夹 ↗" Click="OnContextOpenActualFolder"/>
+                                <MenuItem x:Name="CtxDiskLocateInParent" Header="在上一级文件夹中选中 ↗" Click="OnContextLocateInParent"/>
+                                <MenuItem x:Name="CtxDiskCopyPath" Header="复制实际文件夹路径" Click="OnContextCopyActualPath"/>
+                              </ContextMenu>
+                            </DataGrid.ContextMenu>
+                            <DataGrid.Columns>
+                              <DataGridTemplateColumn Header="名称与说明" Width="*" SortMemberPath="DisplayTitle">
+                                <DataGridTemplateColumn.CellTemplate>
+                                  <DataTemplate>
+                                    <StackPanel VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding DisplayTitle}" FontWeight="Medium" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                                      <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="#8A9B8E" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                  </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                              </DataGridTemplateColumn>
+                              <DataGridTemplateColumn Header="占了多少" Width="96" SortMemberPath="Bytes">
+                                <DataGridTemplateColumn.CellTemplate>
+                                  <DataTemplate>
+                                    <StackPanel VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" FontSize="12"/>
+                                      <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100" Height="3" Margin="0,5,0,0" Foreground="#8CB49B" Background="#EEF3EF" BorderThickness="0"/>
+                                    </StackPanel>
+                                  </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                              </DataGridTemplateColumn>
+                              <DataGridTemplateColumn Header="处理建议" Width="124" SortMemberPath="BadgeText">
+                                <DataGridTemplateColumn.CellTemplate>
+                                  <DataTemplate>
+                                    <Border Background="{Binding BadgeKind, Converter={StaticResource BadgeBrush}, ConverterParameter=bg}" CornerRadius="6" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding BadgeText}" Foreground="{Binding BadgeKind, Converter={StaticResource BadgeBrush}, ConverterParameter=fg}" FontSize="11" FontWeight="Medium" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                    </Border>
+                                  </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                              </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                          </DataGrid>
+                          <local:TreemapControl x:Name="DiskMap" Visibility="Collapsed" Margin="7" PreviewMouseRightButtonDown="OnDiskMapPreviewMouseRightButtonDown" ContextMenuOpening="OnDiskMapContextMenuOpening"/>
+                        </Grid>
+                      </Border>
+
+                      <!-- 右侧操作卡片：只留人话用途、风险徽标与高频按钮 -->
+                      <Border Grid.Column="2" Style="{StaticResource Card}" Padding="14">
+                        <Grid>
+                          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                          <StackPanel Grid.Row="0">
+                            <TextBlock x:Name="SelectedDiskItem" Text="请在左侧选择文件或文件夹" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" MaxHeight="40"/>
+                            <Border x:Name="SelectedVerdictBadge" Background="#EEF2EE" CornerRadius="6" Padding="8,4" HorizontalAlignment="Left" Margin="0,8,0,0">
+                              <TextBlock x:Name="ItemVerdict" Text="等待选择" FontSize="11.5" FontWeight="SemiBold" Foreground="#5E6D64"/>
+                            </Border>
+                            <TextBlock Text="这是什么" Foreground="#436D57" FontWeight="SemiBold" FontSize="12" Margin="0,12,0,4"/>
+                            <TextBlock x:Name="ItemPurpose" Text="点击任意大文件或文件夹，即可查看它的用途和能不能删。" FontSize="12.5" LineHeight="18"/>
+                          </StackPanel>
+
+                          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,10,0,8">
+                            <StackPanel>
+                              <TextBlock x:Name="CleanupStatus" Style="{StaticResource Caption}" FontSize="11.5" LineHeight="17" Margin="0,0,0,8"/>
+                              <Expander x:Name="DetailExpander" Header="详细说明与 AI 辅助" IsExpanded="False">
+                                <StackPanel Margin="0,8,0,0">
+                                  <TextBlock Text="删后影响" Foreground="#436D57" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,0,3"/>
+                                  <TextBlock x:Name="ItemImpact" Style="{StaticResource Caption}" FontSize="11.5" LineHeight="18"/>
+                                  <Button Content="问问 AI 能不能删" Click="OnExplainWithAi" Margin="0,8,0,8" HorizontalAlignment="Left" Padding="10,6" FontSize="12"/>
+                                  <TextBlock Text="详细位置与判断依据" Foreground="#436D57" FontWeight="SemiBold" FontSize="11.5" Margin="0,4,0,3"/>
+                                  <TextBlock x:Name="LargeFileDetail" Style="{StaticResource Caption}" FontSize="11" LineHeight="17"/>
+                                </StackPanel>
+                              </Expander>
+                            </StackPanel>
+                          </ScrollViewer>
+
+                          <StackPanel Grid.Row="2">
+                            <Button x:Name="SelectedCleanupButton" Content="一键清已知缓存" Style="{StaticResource Primary}" Padding="10,9" Margin="0,0,0,6" Visibility="Collapsed" Click="OnSelectedCleanup"/>
+                            <Grid>
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                              <Button x:Name="SelectedRecycleButton" Content="移入回收站" Padding="8,9" IsEnabled="False" Click="OnSelectedRecycle"/>
+                              <Button x:Name="SelectedMigrateButton" Grid.Column="2" Content="搬去别的盘…" Padding="8,9" IsEnabled="False" Click="OnSelectedMigrate"/>
+                            </Grid>
+                            <Button x:Name="SelectedUninstallButton" Content="卸载所属软件" Margin="0,6,0,0" Padding="8,8" Visibility="Collapsed" Click="OnSelectedUninstall"/>
+                            <Button Content="打开所在位置 ↗" Click="OnLocateFile" Style="{StaticResource Quiet}" Padding="6,6" Margin="0,4,0,0" HorizontalAlignment="Left"/>
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </Grid>
+                  </Grid>
+
+                  <!-- 子视图 B：一键清垃圾 -->
+                  <Grid x:Name="QuickCleanPanel" Grid.Row="2" Visibility="Collapsed">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Border Grid.Row="0" CornerRadius="16" BorderBrush="#DBEAE1" BorderThickness="1" Padding="20,16" Margin="0,0,0,12">
+                      <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#EEF6F0" Offset="0"/><GradientStop Color="#F7FAF4" Offset="1"/></LinearGradientBrush>
+                      </Border.Background>
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel>
+                          <TextBlock x:Name="HeroLabel" Text="可安全清理缓存" Foreground="#5C7F6A" FontSize="12.5"/>
+                          <TextBlock x:Name="Total" Text="点击开始检查" FontSize="34" FontWeight="SemiBold" Foreground="#254E3D" Margin="0,3,0,4"/>
+                          <TextBlock x:Name="ScanStatus" Text="检查浏览器、显卡缓存、安装包缓存、Openscreen/剪映内核缓存与过期临时文件。" FontSize="12" Foreground="#758D7C"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                          <Button x:Name="CleanButton" Content="清理选中项  →" Style="{StaticResource Primary}" Padding="18,11" IsEnabled="False" Click="OnClean"/>
+                          <Button x:Name="ScanButton" Content="重新检查" Padding="14,11" Margin="8,0,0,0" Click="OnScan"/>
+                          <Button x:Name="StopScanButton" Content="停止" Style="{StaticResource Quiet}" Visibility="Collapsed" Click="OnCancel"/>
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+
+                    <Grid Grid.Row="1" Margin="2,0,2,8">
+                      <TextBlock Text="垃圾分类清单（已避开录像原片、聊天记录与个人文件）" FontWeight="SemiBold" FontSize="13.5"/>
+                      <TextBlock x:Name="GroupCount" Text="尚未检查" HorizontalAlignment="Right" Style="{StaticResource Caption}"/>
+                    </Grid>
+
+                    <Border Grid.Row="2" Style="{StaticResource Card}" ClipToBounds="True" Padding="1" MinHeight="190">
+                      <DataGrid x:Name="CacheGrid" SelectionChanged="OnCacheSelected" RowHeight="54" HeadersVisibility="None" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <DataGrid.Columns>
+                          <DataGridTemplateColumn Width="42"><DataGridTemplateColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center" VerticalAlignment="Center"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+                          <DataGridTemplateColumn Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Name}" FontWeight="Medium"/><TextBlock Text="{Binding Status}" FontSize="11" Foreground="#93A096" Margin="0,3,0,0"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+                          <DataGridTextColumn Binding="{Binding SizeText}" Width="110"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="HorizontalAlignment" Value="Right"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+                        </DataGrid.Columns>
+                      </DataGrid>
+                    </Border>
+
+                    <StackPanel Grid.Row="3" Margin="2,10,0,0">
+                      <TextBlock x:Name="CacheDetail" Style="{StaticResource Caption}" Text="选中左侧条目可查看清理范围与影响说明。"/>
+                      <Expander Header="查看文件明细" Margin="0,6,0,0">
+                        <TextBox x:Name="Details" Height="96" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="11" Margin="0,6,0,0"/>
+                      </Expander>
+                    </StackPanel>
+                  </Grid>
+                </Grid>
+              </TabItem>
+
+              <!-- 页面 1：防占 C 盘 -->
+              <TabItem Header="防占 C 盘">
+                <Grid>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+                  <StackPanel Grid.Row="0" Margin="0,2,0,10">
+                    <TextBlock Text="防占 C 盘（无感搬家）" FontSize="23" FontWeight="SemiBold"/>
+                    <TextBlock Text="把录屏、聊天与剪辑软件往 C 盘写的数据无感搬到其他盘，搬完后原软件照常打开和使用。" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                  </StackPanel>
+
+                  <!-- 目标盘与手动搬家栏（两行宽裕布局） -->
+                  <Border Grid.Row="1" Style="{StaticResource Card}" Padding="12" Margin="0,0,0,10">
+                    <StackPanel>
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="搬到哪个盘" VerticalAlignment="Center" FontWeight="Medium" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="GuardDriveSelector" Grid.Column="1" DisplayMemberPath="SummaryText" Padding="9,6" VerticalContentAlignment="Center" SelectionChanged="OnGuardDriveChanged" Margin="0,0,8,0"/>
+                        <Button x:Name="RefreshGuardButton" Grid.Column="2" Content="重新体检" Style="{StaticResource Quiet}" Click="OnRefreshGuard" Padding="9,6" Margin="0,0,6,0"/>
+                        <Button x:Name="CustomMigrateButton" Grid.Column="3" Content="自选文件夹搬家" Click="OnCustomFolderMigrate" Padding="11,6"/>
+                      </Grid>
+                      <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="存放目录" VerticalAlignment="Center" FontWeight="Medium" Margin="0,0,22,0"/>
+                        <TextBox x:Name="GuardRootBox" Grid.Column="1" IsReadOnly="True" Padding="9,6" Margin="0,0,8,0"/>
+                        <Button x:Name="GuardPickRootButton" Grid.Column="2" Content="选目录" Click="OnPickGuardRoot" Padding="12,6"/>
+                      </Grid>
+                      <Border x:Name="GuardDriveWarning" Visibility="Collapsed" Background="#FFF7E6" BorderBrush="#E9CFA0" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,8,0,0">
+                        <TextBlock x:Name="GuardDriveWarningText" Foreground="#8A5A12" FontSize="11.5"/>
+                      </Border>
+                    </StackPanel>
+                  </Border>
+
+                  <!-- 主区：自动发现 + 录屏/软件大户 -->
+                  <Border Grid.Row="2" Style="{StaticResource Card}" Padding="12" ClipToBounds="True" MinHeight="140">
+                    <Grid>
+                      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                      <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                          <TextBlock x:Name="FolderGuardSummary" VerticalAlignment="Center" Style="{StaticResource Caption}"/>
+                          <Button x:Name="StopHogScanButton" Content="停止扫描" Style="{StaticResource Quiet}" Padding="8,4" Margin="8,0,0,0" Visibility="Collapsed" Click="OnStopHogScan"/>
+                        </StackPanel>
+                        <TextBlock Text="正在占用 C 盘的软件与录屏大户" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+                      </DockPanel>
+
+                      <DataGrid x:Name="FolderGuardGrid" Grid.Row="1" RowHeight="48" SelectionChanged="OnFolderGuardSelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <DataGrid.Columns>
+                          <DataGridTemplateColumn Header="软件与文件夹" Width="*">
+                            <DataGridTemplateColumn.CellTemplate>
+                              <DataTemplate>
+                                <StackPanel VerticalAlignment="Center">
+                                  <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                  <TextBlock Text="{Binding SourcePath}" ToolTip="{Binding SourcePath}" FontSize="11" Foreground="#8A9B8E" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,2,0,0"/>
+                                </StackPanel>
+                              </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                          </DataGridTemplateColumn>
+                          <DataGridTemplateColumn Header="C 盘占用与涨势" Width="190" SortMemberPath="Bytes">
+                            <DataGridTemplateColumn.CellTemplate>
+                              <DataTemplate>
+                                <StackPanel VerticalAlignment="Center">
+                                  <TextBlock Text="{Binding StatusText}" FontWeight="SemiBold" FontSize="12"/>
+                                  <TextBlock Text="{Binding GrowthBadgeText}" FontSize="11" Foreground="#C85D1A" FontWeight="Medium" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,2,0,0"/>
+                                </StackPanel>
+                              </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                          </DataGridTemplateColumn>
+                          <DataGridTemplateColumn Header="去向位置" Width="185">
+                            <DataGridTemplateColumn.CellTemplate>
+                              <DataTemplate>
+                                <TextBlock Text="{Binding TargetDisplayText}" ToolTip="{Binding TargetDisplayText}" FontSize="11" Foreground="#6B7A71" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"/>
+                              </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                          </DataGridTemplateColumn>
+                          <DataGridTemplateColumn Header="说明" Width="165">
+                            <DataGridTemplateColumn.CellTemplate>
+                              <DataTemplate>
+                                <TextBlock Text="{Binding Note}" ToolTip="{Binding Note}" FontSize="11" Foreground="#7A8580" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"/>
+                              </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                          </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                      </DataGrid>
+
+                      <DockPanel Grid.Row="2" Margin="0,12,0,0">
+                        <Button x:Name="GuardMigrateFolderButton" DockPanel.Dock="Left" Content="一键无感搬去别的盘" Style="{StaticResource Primary}" Padding="18,10" IsEnabled="False" Click="OnMigrateSelectedKnownFolder"/>
+                        <TextBlock x:Name="GuardActionStatus" VerticalAlignment="Center" Style="{StaticResource Caption}" Margin="14,0,0,0" Text="选中上方任意占空间的文件夹后点击搬家，搬完可在「还原与工具」随时搬回原位。"/>
+                      </DockPanel>
+                    </Grid>
+                  </Border>
+
+                  <!-- 折叠区：改 AI / 开发默认下载路径 -->
+                  <Border Grid.Row="3" Style="{StaticResource Card}" Padding="11" Margin="0,8,0,0">
+                    <Expander x:Name="EnvGuardExpander" Header="改 AI 与开发工具的默认下载路径（已检测到工具，点击展开）" IsExpanded="False">
+                      <StackPanel Margin="0,8,0,0">
+                        <DockPanel Margin="0,0,0,8">
+                          <CheckBox x:Name="EnvOnlyDetectedCheck" DockPanel.Dock="Left" Content="仅显示本机已安装或已使用的工具" IsChecked="True" Checked="OnEnvFilterChanged" Unchecked="OnEnvFilterChanged"/>
+                          <Button x:Name="GuardApplyEnvButton" DockPanel.Dock="Right" Content="应用默认路径改道" Style="{StaticResource Primary}" Padding="14,7" Click="OnApplyEnvGuard"/>
+                          <TextBlock x:Name="EnvGuardSummary" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource Caption}" Margin="0,0,12,0"/>
+                        </DockPanel>
+                        <DataGrid x:Name="EnvGuardGrid" Height="145" RowHeight="42" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                          <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="选择" Width="48"><DataGridTemplateColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanSelect}" HorizontalAlignment="Center" VerticalAlignment="Center"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="工具与说明" Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/><TextBlock Text="{Binding VariableName}" FontSize="10.5" Foreground="#8A9B8E"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+                            <DataGridTextColumn Header="当前状态" Binding="{Binding StatusText}" Width="140"/>
+                            <DataGridTemplateColumn Header="新存放位置" Width="210"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding TargetOrCurrentText}" ToolTip="{Binding TargetOrCurrentText}" FontSize="11" Foreground="#6B7A71" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+                          </DataGrid.Columns>
+                        </DataGrid>
+                      </StackPanel>
+                    </Expander>
+                  </Border>
+                </Grid>
+              </TabItem>
+
+              <!-- 页面 2：软件卸载（Geek 级） -->
+              <TabItem Header="软件卸载">
+                <Grid>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+                  <DockPanel Grid.Row="0" Margin="0,2,0,10">
+                    <TextBlock x:Name="AppInventorySummary" DockPanel.Dock="Right" VerticalAlignment="Bottom" Style="{StaticResource Caption}" Margin="12,0,0,4"/>
+                    <StackPanel>
+                      <TextBlock Text="软件卸载与深度清扫" FontSize="23" FontWeight="SemiBold"/>
+                      <TextBlock Text="自动反推真实安装目录与体积，支持子进程追踪、强制拔除及十大域注册表与残留清扫（全量备份可撤回）。" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                  </DockPanel>
+
+                  <Border Grid.Row="1" Style="{StaticResource Card}" Padding="12" Margin="0,0,0,10">
+                    <StackPanel>
+                      <DockPanel Margin="0,0,0,8" LastChildFill="False">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                          <RadioButton x:Name="AppFilterAllButton" GroupName="AppFilterModes" Content="全部桌面软件" IsChecked="True" Style="{StaticResource PillRadio}" Checked="OnAppFilterChanged"/>
+                          <RadioButton x:Name="AppFilterStoreButton" GroupName="AppFilterModes" Content="微软商店应用" Style="{StaticResource PillRadio}" Checked="OnAppFilterChanged"/>
+                          <RadioButton x:Name="AppFilterLargeButton" GroupName="AppFilterModes" Content="大体积 &gt;500MB" Style="{StaticResource PillRadio}" Checked="OnAppFilterChanged"/>
+                          <RadioButton x:Name="AppFilterRecentButton" GroupName="AppFilterModes" Content="近期安装" Style="{StaticResource PillRadio}" Checked="OnAppFilterChanged"/>
+                          <RadioButton x:Name="AppFilterOrphanButton" GroupName="AppFilterModes" Content="失效残留项" Style="{StaticResource PillRadio}" Margin="0" Checked="OnAppFilterChanged"/>
+                        </StackPanel>
+                        <Button x:Name="AppElevateButton" DockPanel.Dock="Right" Content="以管理员运行" Style="{StaticResource Quiet}" Padding="9,5" Click="OnElevateForApps" ToolTip="重启为管理员以直接修改 HKLM 全局区软件"/>
+                      </DockPanel>
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Grid Margin="0,0,8,0">
+                          <TextBox x:Name="Search" Padding="34,8,10,8" TextChanged="OnSearch" AutomationProperties.Name="搜索软件"/>
+                          <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" Foreground="#8F9B92" Margin="11,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False"/>
+                          <TextBlock Text="输入软件名称、发布者或安装路径搜索" Margin="34,0,0,0" VerticalAlignment="Center" Foreground="#A1AAA4" IsHitTestVisible="False">
+                            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                          </TextBlock>
+                        </Grid>
+                        <ComboBox x:Name="AppSortCombo" Grid.Column="1" Width="136" Padding="10,7" VerticalContentAlignment="Center" Margin="0,0,8,0" SelectedIndex="0" SelectionChanged="OnAppSortChanged">
+                          <ComboBoxItem Content="按占用大小"/>
+                          <ComboBoxItem Content="按安装日期"/>
+                          <ComboBoxItem Content="按名称排序"/>
+                        </ComboBox>
+                        <Button x:Name="RefreshAppsButton" Grid.Column="2" Content="刷新列表" Padding="13,8" Click="OnRefreshApps"/>
+                      </Grid>
+                    </StackPanel>
+                  </Border>
+
+                  <Border Grid.Row="2" Style="{StaticResource Card}" ClipToBounds="True" Padding="1" MinHeight="220">
+                    <DataGrid x:Name="AppsGrid" SelectionChanged="OnAppSelected" RowHeight="54" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                      <DataGrid.ContextMenu>
+                        <ContextMenu>
+                          <MenuItem Header="卸载软件" Click="OnUninstall"/>
+                          <MenuItem x:Name="CtxQuietUninstall" Header="静默卸载（自动跳过向导）" Click="OnQuietUninstall"/>
+                          <MenuItem Header="强制卸载（跳过官方卸载器，连根拔除）" Click="OnForceUninstall"/>
+                          <MenuItem Header="仅扫描注册表与文件残留" Click="OnScanResidue"/>
+                          <Separator/>
+                          <MenuItem x:Name="CtxOpenLocation" Header="打开安装目录 ↗" Click="OnOpenAppLocation"/>
+                          <MenuItem x:Name="CtxOpenRegistry" Header="在注册表编辑器中定位 ↗" Click="OnOpenAppRegistry"/>
+                          <MenuItem Header="网页搜索此软件信息 ↗" Click="OnSearchAppWeb"/>
+                        </ContextMenu>
+                      </DataGrid.ContextMenu>
+                      <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="软件名称与安装位置" Width="*">
+                          <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Grid Width="34" Height="34" Margin="0,0,12,0">
+                                  <Border CornerRadius="9" Background="{Binding Name, Converter={StaticResource IconBrush}}">
+                                    <Border.Style>
+                                      <Style TargetType="Border">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                          <DataTrigger Binding="{Binding IconSource}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                          </DataTrigger>
+                                        </Style.Triggers>
+                                      </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding Name, Converter={StaticResource Initial}}" FontSize="14" Foreground="#5E6F69" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                  </Border>
+                                  <Image Source="{Binding IconSource}" Width="30" Height="30" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                </Grid>
+                                <StackPanel VerticalAlignment="Center">
+                                  <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="360"/>
+                                    <Border Background="{Binding BadgeKind, Converter={StaticResource BadgeBrush}, ConverterParameter=bg}" CornerRadius="5" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                                      <Border.Style>
+                                        <Style TargetType="Border">
+                                          <Style.Triggers>
+                                            <DataTrigger Binding="{Binding BadgeText}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                          </Style.Triggers>
+                                        </Style>
+                                      </Border.Style>
+                                      <TextBlock Text="{Binding BadgeText}" Foreground="{Binding BadgeKind, Converter={StaticResource BadgeBrush}, ConverterParameter=fg}" FontSize="10" FontWeight="Medium"/>
+                                    </Border>
+                                  </StackPanel>
+                                  <TextBlock Text="{Binding SubtitleText}" ToolTip="{Binding SubtitleText}" FontSize="11" Foreground="#8C998F" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,3,0,0" MaxWidth="460"/>
+                                </StackPanel>
+                              </StackPanel>
+                            </DataTemplate>
+                          </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="占用大小" Binding="{Binding SizeText}" SortMemberPath="EffectiveBytes" Width="118">
+                          <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/></Style>
+                          </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTextColumn Header="安装日期" Binding="{Binding InstallDateText}" Width="106"/>
+                        <DataGridTextColumn Header="版本" Binding="{Binding Version}" Width="108"/>
+                      </DataGrid.Columns>
+                    </DataGrid>
+                  </Border>
+
+                  <Border Grid.Row="3" Style="{StaticResource Card}" Padding="13" Margin="0,10,0,0">
+                    <StackPanel>
+                      <TextBlock x:Name="AppDetail" Text="选择任意软件即可卸载；若官方卸载器缺失或卡死，可使用「强制卸载」直接拔除文件与注册表。" Foreground="#5F7266" FontSize="12" Margin="0,0,0,10" TextTrimming="CharacterEllipsis"/>
+                      <DockPanel>
+                        <CheckBox x:Name="ScanLeftoversCheck" DockPanel.Dock="Left" IsChecked="True" Content="卸载后自动深扫注册表与文件残留（先备份可还原）"/>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                          <Button Content="系统设置 ↗" Style="{StaticResource Quiet}" Padding="8,7" Margin="0,0,4,0" Click="OnWindowsApps"/>
+                          <Button x:Name="ScanResidueButton" Content="仅扫残留" Padding="11,8" Margin="0,0,6,0" IsEnabled="False" Click="OnScanResidue" ToolTip="直接排查当前软件对应的注册表、右键菜单、计划任务、启动项和残留目录"/>
+                          <Button x:Name="ForceUninstallButton" Content="强制卸载" Padding="11,8" Margin="0,0,6,0" IsEnabled="False" Click="OnForceUninstall" ToolTip="检测并结束占用进程，跳过官方卸载器直接连根拔除全套文件与注册表"/>
+                          <Button x:Name="QuietUninstallButton" Content="静默卸载" Padding="11,8" Margin="0,0,6,0" IsEnabled="False" Visibility="Collapsed" Click="OnQuietUninstall" ToolTip="自动传递静默参数跳过官方向导"/>
+                          <Button x:Name="UninstallButton" Content="卸载软件" Style="{StaticResource Primary}" Padding="16,8" IsEnabled="False" Click="OnUninstall"/>
+                          <Button x:Name="SkipWaitButton" Content="向导已结束，扫残留" Padding="11,8" Margin="6,0,0,0" Visibility="Collapsed" Click="OnSkipUninstallWait"/>
+                          <Button x:Name="StopUninstallButton" Content="停止等待" Style="{StaticResource Quiet}" Padding="8,8" Margin="4,0,0,0" Visibility="Collapsed" Click="OnCancel"/>
+                        </StackPanel>
+                      </DockPanel>
+                    </StackPanel>
+                  </Border>
+                </Grid>
+              </TabItem>
+
+              <!-- 页面 3：还原与工具 -->
+              <TabItem Header="还原与工具">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Grid>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+                  <StackPanel Grid.Row="0" Margin="0,2,0,10">
+                    <TextBlock Text="还原与工具" FontSize="23" FontWeight="SemiBold"/>
+                    <TextBlock Text="所有无感搬家、改过的默认路径以及卸载备份，都可以随时在这里一键还原。" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                  </StackPanel>
+
+                  <!-- 主区：统一还原列表 -->
+                  <Border Grid.Row="1" Style="{StaticResource Card}" Padding="13" ClipToBounds="True" MinHeight="280">
+                    <Grid>
+                      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                      <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                        <Button DockPanel.Dock="Right" Content="刷新记录" Style="{StaticResource Quiet}" Padding="10,4" Click="OnRefreshUnifiedBackups"/>
+                        <TextBlock x:Name="UnifiedRecoveryCount" DockPanel.Dock="Right" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <TextBlock Text="操作备份与可撤回记录" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                      </DockPanel>
+
+                      <Grid Grid.Row="1" MinHeight="180">
+                        <DataGrid x:Name="UnifiedRecoveryGrid" SelectionChanged="OnUnifiedRecoverySelectionChanged" RowHeight="48" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                          <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="类型" Width="88">
+                              <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                  <Border Background="{Binding BadgeKind, Converter={StaticResource BadgeBrush}, ConverterParameter=bg}" CornerRadius="6" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding TypeLabel}" Foreground="{Binding BadgeKind, Converter={StaticResource BadgeBrush}, ConverterParameter=fg}" FontSize="11" FontWeight="Medium"/>
+                                  </Border>
+                                </DataTemplate>
+                              </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="项目与变动" Width="*">
+                              <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                  <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                    <TextBlock Text="{Binding Detail}" ToolTip="{Binding Detail}" FontSize="11" Foreground="#829287" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,2,0,0"/>
+                                  </StackPanel>
+                                </DataTemplate>
+                              </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" Width="125"/>
+                          </DataGrid.Columns>
+                        </DataGrid>
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,32,20,0" IsHitTestVisible="False">
+                          <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                              <Setter Property="Visibility" Value="Collapsed"/>
+                              <Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=UnifiedRecoveryGrid}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                            </Style>
+                          </StackPanel.Style>
+                          <TextBlock Text="目前还没有需要还原的记录" Foreground="#8C9B90" FontSize="13.5" HorizontalAlignment="Center"/>
+                          <TextBlock Text="搬家文件夹、修改默认路径或清理软件设置后，撤回入口会统一显示在这里。" Style="{StaticResource Caption}" Margin="0,5,0,0" TextAlignment="Center"/>
+                        </StackPanel>
+                      </Grid>
+
+                      <DockPanel Grid.Row="2" Margin="0,12,0,0">
+                        <Button x:Name="UnifiedRestoreButton" DockPanel.Dock="Left" Content="一键还原所选项" Style="{StaticResource Primary}" Padding="18,10" IsEnabled="False" Click="OnUnifiedRestore"/>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                          <Button Content="打开回收站 ↗" Style="{StaticResource Quiet}" Padding="10,8" Click="OnOpenRecycleBin"/>
+                          <Button Content="打开日志目录 ↗" Style="{StaticResource Quiet}" Padding="10,8" Click="OnOpenLog"/>
+                        </StackPanel>
+                        <TextBlock x:Name="RecoveryStatus" VerticalAlignment="Center" Style="{StaticResource Caption}" Margin="12,0,12,0" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Grid>
+                  </Border>
+
+                  <!-- 折叠区：扫描缓存管理 -->
+                  <Border Grid.Row="2" Style="{StaticResource Card}" Padding="12" Margin="0,10,0,0">
+                    <Expander x:Name="IndexToolExpander" Header="扫描缓存管理（本工具保存的各盘扫描快照）" IsExpanded="False">
+                      <DockPanel Margin="0,10,0,0">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                          <Button x:Name="GuardRelocateIndexButton" Content="把扫描缓存迁出 C 盘" Padding="11,7" Margin="0,0,6,0" Click="OnRelocateIndex"/>
+                          <Button x:Name="GuardClearIndexButton" Content="清空扫描缓存" Style="{StaticResource Quiet}" Padding="10,7" Click="OnClearIndex"/>
+                        </StackPanel>
+                        <TextBlock x:Name="IndexStatusText" Style="{StaticResource Caption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Expander>
+                  </Border>
+                </Grid>
+                </ScrollViewer>
+              </TabItem>
+
+            </TabControl>
+        </Grid>
+
+        <TextBlock Grid.Row="2" x:Name="Footer" Text="准备就绪" Foreground="#9BA79D" FontSize="11" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+      </Grid>
+
+      <!-- 自定义窗口控制按钮 -->
+      <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+        <Button x:Name="MinimizeWindowButton" Style="{StaticResource WindowsCaption}" Click="OnMinimizeWindow" ToolTip="最小化" AutomationProperties.Name="最小化"><TextBlock Text="&#xE921;" FontFamily="Segoe MDL2 Assets" FontSize="10"/></Button>
+        <Button x:Name="MaximizeWindowButton" Style="{StaticResource WindowsCaption}" Click="OnMaximizeWindow" ToolTip="最大化" AutomationProperties.Name="最大化或还原"><TextBlock x:Name="MaximizeGlyph" Text="&#xE922;" FontFamily="Segoe MDL2 Assets" FontSize="10"/></Button>
+        <Button x:Name="CloseWindowButton" Style="{StaticResource WindowsClose}" Click="OnCloseWindow" ToolTip="关闭" AutomationProperties.Name="关闭"><TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10"/></Button>
+      </StackPanel>
+    </Grid>
+  </Border>
+</Window>

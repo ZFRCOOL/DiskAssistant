@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <Product>磁盘助手</Product>
+    <Company>ZFRCOOL</Company>
+    <Version>0.6.0</Version>
+  </PropertyGroup>
+</Project>

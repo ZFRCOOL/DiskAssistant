@@ -1,0 +1,9 @@
+.tools/
+.test-data/
+dist/
+artifacts/
+**/bin/
+**/obj/
+*.user
+*.suo
+.vs/

@@ -1,0 +1,429 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using DiskAssistant.Core;
+
+namespace DiskAssistant.App;
+
+public partial class MainWindow : Window
+{
+    private readonly CacheService cache = new();
+    private IReadOnlyList<CacheCandidate> candidates = [];
+    private IReadOnlyList<CacheSummary> cacheSummaries = [];
+    private IReadOnlyList<InstalledApp> apps = [];
+    private CancellationTokenSource cancellation = new();
+    private bool busy;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        var assembly = Assembly.GetExecutingAssembly();
+        var rawVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? assembly.GetName().Version?.ToString(3)
+            ?? "0.6.0";
+        var cleanVersion = rawVersion.Split('+')[0];
+        AppVersionText.Text = $"v{cleanVersion}";
+        DiskMap.ContextMenu = DiskNodeContextMenu;
+        DiskMap.NodeSelected += OnMapNodeSelected;
+        DiskMap.NodeOpened += OnMapNodeOpened;
+        DiskMap.SmallItemsSelected += () =>
+        {
+            if (mapMode) SwitchMapMode(false);
+        };
+        var available = SystemParameters.WorkArea;
+        MinWidth = Math.Min(MinWidth, available.Width);
+        MinHeight = Math.Min(MinHeight, available.Height);
+        Width = Math.Min(Width, available.Width);
+        Height = Math.Min(Height, available.Height);
+    }
+
+    private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (Environment.GetCommandLineArgs().Contains("--smoke-min")) { Width = MinWidth; Height = MinHeight; }
+        InitializeDrives();
+        var arguments = Environment.GetCommandLineArgs();
+        var tabArg = Array.IndexOf(arguments, "--tab");
+        MainTabs.SelectedIndex = (tabArg >= 0 && tabArg + 1 < arguments.Length && arguments[tabArg + 1].Equals("uninstall", StringComparison.OrdinalIgnoreCase))
+            ? 2
+            : 0;
+        HeroLabel.Text = "可安全清理缓存";
+        Total.Text = "点击开始检查";
+        Total.FontSize = 34;
+        await RefreshAppsAsync();
+        InitializeGuardPage();
+        UpdateElevateButtonVisibility();
+        var startupScan = Array.IndexOf(arguments, "--scan");
+        if (!arguments.Contains("--smoke"))
+        {
+            if (startupScan >= 0 && startupScan + 1 < arguments.Length) await ScanLocationAsync(arguments[startupScan + 1]);
+            else await RestoreLastScanAsync();
+        }
+        var scanArgument = Array.IndexOf(arguments, "--smoke-scan");
+        if (arguments.Contains("--smoke") && scanArgument >= 0 && scanArgument + 1 < arguments.Length)
+            await ScanLocationAsync(arguments[scanArgument + 1]);
+        if (arguments.Contains("--smoke-restore") && !await RestoreLastScanAsync())
+            throw new InvalidOperationException("启动索引恢复检查失败");
+        if (arguments.Contains("--smoke-refresh-cancel") && diskResult?.Canceled != true)
+            throw new InvalidOperationException("后台刷新停止检查失败");
+
+        var smoke = Array.IndexOf(arguments, "--smoke");
+        if (smoke >= 0 && smoke + 1 < arguments.Length)
+        {
+            var output = Path.GetFullPath(arguments[smoke + 1]);
+            Directory.CreateDirectory(output);
+            if (arguments.Contains("--smoke-cleanup"))
+            {
+                var fixture = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, ".test-data", "ui-cleanup-fixture"));
+                if (diskResult == null || !diskResult.Root.Path.TrimEnd('\\').Equals(fixture.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("清理测试限定在受控夹具目录");
+                var target = diskResult.Root.Children.Single(n => n.Name == "test-cleanup.gguf");
+                ShowAssessment(target);
+                var fixturePlan = await Task.Run(() => selectedCleanup.Prepare(target, CancellationToken.None));
+                var accept = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+                accept.Tick += (_, _) =>
+                {
+                    foreach (var dialog in Application.Current.Windows.OfType<ActionDialog>().ToArray())
+                        if (dialog.FindName("ConfirmAction") is Button button) button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                };
+                accept.Start();
+                try { await CleanSelectedAsync(); } finally { accept.Stop(); }
+                if (fixturePlan.Files > 0 && File.Exists(target.Path) || File.ReadAllText(Path.Combine(fixture, "personal.txt")) != "preserve personal data")
+                    throw new InvalidOperationException("实际清理结果检查失败");
+                if (fixturePlan.Files == 0 && !File.Exists(target.Path))
+                    throw new InvalidOperationException("占用保护失败");
+                File.WriteAllText(Path.Combine(output, "cleanup-result.txt"), fixturePlan.Files > 0 ? "UI actual model deletion and rescan passed; personal data preserved." : "UI blocked cleanup while model-related processes running; target and personal data preserved. Deletion scenario skipped.");
+            }
+
+            // Capture all 3 tabs
+            for (var index = 0; index < MainTabs.Items.Count; index++)
+            {
+                MainTabs.SelectedIndex = index;
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                UpdateLayout();
+                SavePreview((FrameworkElement)Content, Path.Combine(output, $"screen-{index}.png"));
+            }
+
+            // Capture quick-clean view on Tab 0
+            MainTabs.SelectedIndex = 0;
+            SubModeCleanButton.IsChecked = true;
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            UpdateLayout();
+            SavePreview((FrameworkElement)Content, Path.Combine(output, "screen-0-clean.png"));
+            SubModeExplorerButton.IsChecked = true;
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            if (diskResult != null)
+            {
+                var root = diskResult.Root;
+                if (DiskMap.RepresentedBytes != root.Bytes) throw new InvalidOperationException("矩形图统计检查失败");
+                SwitchMapMode(true);
+                if (DiskMap.Visibility != Visibility.Visible) throw new InvalidOperationException("矩形图显示检查失败");
+                SwitchMapMode(false);
+                if (LargeFilesGrid.Visibility != Visibility.Visible) throw new InvalidOperationException("列表显示检查失败");
+
+                await SearchDiskAsync(true);
+                if (LargeFilesGrid.Items.Count != root.FileCount) throw new InvalidOperationException("全部文件视图检查失败");
+                BrowseDirectory(root);
+
+                var folder = root.Children.FirstOrDefault(n => n.IsDirectory);
+                if (folder != null)
+                {
+                    OnMapNodeSelected(folder);
+                    if ((LargeFilesGrid.SelectedItem as DiskListItem)?.Node != folder) throw new InvalidOperationException("图形列表联动检查失败");
+                    OnMapNodeOpened(folder);
+                    if (currentDirectory != folder) throw new InvalidOperationException("图形进入文件夹检查失败");
+                    OnDiskUp(this, new RoutedEventArgs());
+                    LargeFilesGrid.SelectedItem = LargeFilesGrid.Items.Cast<DiskListItem>().First(i => i.Node == folder);
+                    OnDiskOpen(this, new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left));
+                    if (currentDirectory != folder) throw new InvalidOperationException("目录下钻检查失败");
+                    OnDiskUp(this, new RoutedEventArgs());
+                    if (currentDirectory != root) throw new InvalidOperationException("返回上级检查失败");
+                }
+
+                // Exercise quick category filter pills
+                FilterVideosButton.IsChecked = true;
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                FilterFoldersButton.IsChecked = true;
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+                var target = root.Descendants().FirstOrDefault(n => !n.IsDirectory);
+                if (target != null)
+                {
+                    DiskSearch.Text = target.Path;
+                    await SearchDiskAsync();
+                    if (!LargeFilesGrid.Items.Cast<DiskListItem>().Any(i => i.Node == target)) throw new InvalidOperationException("全量文件搜索检查失败");
+                    LargeFilesGrid.SelectedItem = LargeFilesGrid.Items.Cast<DiskListItem>().First(i => i.Node == target);
+                    if (ItemImpact.Text != target.Assessment.Impact || ItemPurpose.Text != target.Purpose) throw new InvalidOperationException("用途和删除影响展示检查失败");
+                    await selectedInspectionTask;
+                    if (!LargeFileDetail.Text.Contains("深入检查依据") || !LargeFileDetail.Text.Contains("仍需确认"))
+                        throw new InvalidOperationException("深入检查结果展示失败");
+                    if (arguments.Contains("--smoke-ai")) VerifyAiDialog(target, output);
+                    MainTabs.SelectedIndex = 0;
+                    await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    SavePreview((FrameworkElement)Content, Path.Combine(output, "analysis-detail.png"));
+                    DiskSearch.Text = "";
+                    await SearchDiskAsync();
+                }
+            }
+
+            // Verify Tab 2 (软件卸载) & Tab 3 (还原与工具)
+            Nav3.IsChecked = true;
+            if (MainTabs.SelectedIndex != 3) throw new InvalidOperationException("还原与工具导航检查失败");
+            Nav2.IsChecked = true;
+            if (MainTabs.SelectedIndex != 2) throw new InvalidOperationException("软件卸载导航检查失败");
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            UpdateLayout();
+            SavePreview((FrameworkElement)Content, Path.Combine(output, "screen-2-uninstall.png"));
+
+            var count = AppsGrid.Items.Count;
+            Search.Text = "DiskAssistant-impossible-search-fixture";
+            if (AppsGrid.Items.Count != 0) throw new InvalidOperationException("搜索过滤检查失败");
+            Search.Text = "";
+            if (AppsGrid.Items.Count != count) throw new InvalidOperationException("搜索恢复检查失败");
+            if (count > 0)
+            {
+                AppsGrid.SelectedIndex = 0;
+                if (!UninstallButton.IsEnabled || !ForceUninstallButton.IsEnabled) throw new InvalidOperationException("软件选择检查失败");
+            }
+
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                var dialog = Application.Current.Windows.OfType<ActionDialog>().Single();
+                SavePreview((FrameworkElement)dialog.Content, Path.Combine(output, "confirmation.png"));
+                dialog.Close();
+            };
+            timer.Start();
+            if (ActionDialog.Confirm(this, "清理推荐项", "此界面用于确认本次清理范围。\n\n浏览器缓存会在下次访问时重新下载。密码、登录信息和历史记录会保留。", "开始清理"))
+                throw new InvalidOperationException("确认弹窗取消检查失败");
+
+            MaximizeWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            if (WindowState != WindowState.Maximized) throw new InvalidOperationException("最大化按钮检查失败");
+            MaximizeWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            if (WindowState != WindowState.Normal) throw new InvalidOperationException("还原按钮检查失败");
+            MinimizeWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            if (WindowState != WindowState.Minimized) throw new InvalidOperationException("最小化按钮检查失败");
+            SystemCommands.RestoreWindow(this);
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            File.WriteAllText(Path.Combine(output, "smoke.txt"), $"Window loaded. Cache groups={candidates.Count}. Installed apps={apps.Count}. Tabs={MainTabs.Items.Count}. DiskFiles={diskResult?.Root.FileCount}. DiskBytes={diskResult?.Root.Bytes}. Navigation/search/selection/dialog-cancel/window-controls/disk-browsing passed. Size={ActualWidth}x{ActualHeight}.");
+            CloseWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+    }
+
+    private static void SavePreview(FrameworkElement content, string path)
+    {
+        content.UpdateLayout();
+        var image = new System.Windows.Media.Imaging.RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        var visual = new System.Windows.Media.DrawingVisual();
+        using (var drawing = visual.RenderOpen())
+        {
+            var bounds = new Rect(0, 0, content.ActualWidth, content.ActualHeight);
+            drawing.DrawRectangle(System.Windows.Media.Brushes.White, null, bounds);
+            drawing.DrawRectangle(new System.Windows.Media.VisualBrush(content), null, bounds);
+        }
+        image.Render(visual);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+        using var stream = File.Create(path);
+        encoder.Save(stream);
+    }
+
+    private void SetBusy(bool value, string message)
+    {
+        busy = value;
+        ScanButton.IsEnabled = !value;
+        DiskScanButton.IsEnabled = !value;
+        FastDiskScanButton.IsEnabled = !value || refreshingDisk;
+        PickFolderButton.IsEnabled = !value;
+        LargeFilesGrid.IsEnabled = !value || refreshingDisk;
+        DiskMap.IsEnabled = !value || refreshingDisk;
+        if (FilterFoldersButton != null)
+        {
+            FilterFoldersButton.IsEnabled = !value;
+            FilterVideosButton.IsEnabled = !value;
+            FilterInstallersButton.IsEnabled = !value;
+            FilterModelsButton.IsEnabled = !value;
+            FilterRecentButton.IsEnabled = !value;
+            FilterDuplicatesButton.IsEnabled = !value;
+            ToggleMapButton.IsEnabled = !value && currentFilter == DiskFilterKind.Folders;
+        }
+        SelectedCleanupButton.IsEnabled = !value && selectedCanClean;
+        SelectedRecycleButton.IsEnabled = !value && selectedCanRecycle;
+        SelectedMigrateButton.IsEnabled = !value && selectedCanMigrate;
+        SelectedUninstallButton.IsEnabled = !value;
+        CleanButton.IsEnabled = !value && cacheSummaries.Any(s => s.IsSelected && s.Bytes > 0);
+        var hasAppSelected = GetSelectedInstalledApp() != null;
+        UninstallButton.IsEnabled = !value && hasAppSelected;
+        if (ScanResidueButton != null) ScanResidueButton.IsEnabled = !value && hasAppSelected;
+        if (ForceUninstallButton != null) ForceUninstallButton.IsEnabled = !value && hasAppSelected;
+        if (QuietUninstallButton != null) QuietUninstallButton.IsEnabled = !value && (GetSelectedInstalledApp()?.CanQuietUninstall ?? false);
+        if (RefreshAppsButton != null) RefreshAppsButton.IsEnabled = !value;
+        if (GuardApplyEnvButton != null) GuardApplyEnvButton.IsEnabled = !value && GetVisibleEnvGuardItems().Any(i => i.IsSelected && i.CanSelect) && guardDrives.Count > 0;
+        if (GuardMigrateFolderButton != null) UpdateFolderMigrateButtonState();
+        if (CustomMigrateButton != null) CustomMigrateButton.IsEnabled = !value && guardDrives.Count > 0;
+        if (GuardRelocateIndexButton != null) GuardRelocateIndexButton.IsEnabled = !value && guardDrives.Count > 0;
+        if (GuardClearIndexButton != null) GuardClearIndexButton.IsEnabled = !value && ScanIndexStore.GetAllIndexSizeBytes(AppSettings.ResolveIndexDirectory()) > 0;
+        if (GuardPickRootButton != null) GuardPickRootButton.IsEnabled = !value;
+        if (UnifiedRestoreButton != null) UpdateUnifiedRestoreButtonState();
+        Footer.Text = message;
+        HeaderStatus.Text = value ? "正在处理" : "就绪";
+        StopScanButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        StopDiskButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        StopUninstallButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task ScanAsync()
+    {
+        if (busy) return;
+        cancellation.Dispose(); cancellation = new();
+        SetBusy(true, "正在查找可安全清理的缓存…");
+        HeroLabel.Text = "正在检查缓存";
+        Total.FontSize = 32;
+        Total.Text = "正在检查…";
+        try
+        {
+            candidates = await Task.Run(() => CacheService.Discover().Select(r => cache.Scan(r, cancellation.Token)).ToArray());
+            SetCacheSummaries(candidates.GroupBy(c => c.Name).Select(g => new CacheSummary(g.Key, g.ToArray())).ToArray());
+            HeroLabel.Text = "可安全清理缓存";
+            UpdateSelectedCacheTotals();
+            ScanStatus.Text = "已核查浏览器、显卡缓存、安装包缓存、剪映与录屏软件内核缓存及过期临时文件。";
+            Details.Text = "文件预览（最多显示 2000 项）\n" + string.Join(Environment.NewLine, candidates.SelectMany(c => c.Files).Take(2000).Select(f => $"{Format.Bytes(f.Size)}   {f.Path}"));
+        }
+        catch (OperationCanceledException) { Total.Text = "检查已停止"; candidates = []; SetCacheSummaries([]); }
+        catch (Exception ex) { Total.Text = "检查未完成"; ShowError(ex); }
+        finally { SetBusy(false, "检查结束"); }
+    }
+
+    private void SetCacheSummaries(IReadOnlyList<CacheSummary> items)
+    {
+        foreach (var existing in cacheSummaries) existing.PropertyChanged -= OnCacheSummaryChanged;
+        cacheSummaries = items;
+        foreach (var item in cacheSummaries) item.PropertyChanged += OnCacheSummaryChanged;
+        CacheGrid.ItemsSource = cacheSummaries;
+    }
+
+    private void OnCacheSummaryChanged(object? sender, PropertyChangedEventArgs e) => UpdateSelectedCacheTotals();
+
+    private void UpdateSelectedCacheTotals()
+    {
+        if (cacheSummaries.Count == 0) return;
+        var selected = cacheSummaries.Where(s => s.IsSelected).ToArray();
+        Total.FontSize = 36;
+        Total.Text = Format.Bytes(selected.Sum(s => s.Bytes));
+        GroupCount.Text = $"已选 {selected.Length}/{cacheSummaries.Count} 项";
+        CleanButton.IsEnabled = !busy && selected.Any(s => s.Bytes > 0);
+    }
+
+    private async void OnScan(object sender, RoutedEventArgs e) => await ScanAsync();
+    private void OnCancel(object sender, RoutedEventArgs e) => cancellation.Cancel();
+
+    private void OnCacheSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (CacheGrid.SelectedItem is CacheSummary item) CacheDetail.Text = item.Effect;
+    }
+
+    private async void OnClean(object sender, RoutedEventArgs e)
+    {
+        var selectedSummaries = cacheSummaries.Where(s => s.IsSelected && s.Bytes > 0).ToArray();
+        var selectedCandidates = selectedSummaries.SelectMany(s => s.Candidates).ToArray();
+        if (busy || selectedCandidates.Length == 0) return;
+        var summary = string.Join("\n\n", selectedSummaries.Select(s => s.Name + "\n" + s.Effect));
+        if (!ActionDialog.Confirm(this, "清理选中缓存", $"即将清理已勾选的 {selectedSummaries.Length} 项缓存，共可释放 {Format.Bytes(selectedCandidates.Sum(c => c.Bytes))}。\n\n{summary}", "开始清理")) return;
+        cancellation.Dispose(); cancellation = new();
+        SetBusy(true, "正在清理缓存…");
+        try
+        {
+            OperationLog.Write("cleanup-start", new { roots = selectedCandidates.Select(c => c.Rule.Root).ToArray() });
+            var result = await Task.Run(() => cache.Clean(selectedCandidates, cancellation.Token));
+            Total.Text = result.Skipped == 0 && !cancellation.IsCancellationRequested ? "清理完成" : "已完成部分清理";
+            Total.FontSize = 32;
+            HeroLabel.Text = "本次清理结果";
+            ScanStatus.Text = $"已清理 {result.Deleted} 个文件，释放 {Format.Bytes(result.Bytes)}，跳过 {result.Skipped} 项。";
+            Details.Text = string.Join(Environment.NewLine, result.Errors);
+            candidates = []; SetCacheSummaries([]);
+            GroupCount.Text = "可重新检查";
+            RefreshDrive();
+            if (!OperationLog.TryWrite("cleanup-result", result)) ScanStatus.Text += " 操作记录写入失败，请检查可用空间。";
+        }
+        catch (Exception ex) { ShowError(ex); }
+        finally { SetBusy(false, "清理结束"); }
+    }
+
+    // Uninstaller tab logic is implemented in MainWindow.Uninstaller.cs
+
+    private void OnWindowsApps(object sender, RoutedEventArgs e) => Process.Start(new ProcessStartInfo("ms-settings:appsfeatures") { UseShellExecute = true });
+
+    private void OnOpenLog(object sender, RoutedEventArgs e)
+    {
+        Directory.CreateDirectory(OperationLog.DataDirectory);
+        Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { OperationLog.DataDirectory }, UseShellExecute = true });
+    }
+
+    private void ShowError(Exception ex) { Footer.Text = ex.Message; ActionDialog.Info(this, "操作未完成", ex.Message); }
+
+    private void OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (refreshingDisk) { cancellation.Cancel(); inspectionCancellation?.Cancel(); folderSizeCancellation?.Cancel(); return; }
+        if (busy) { e.Cancel = true; ActionDialog.Info(this, "任务进行中", "请先停止当前检查或完成卸载向导，再关闭窗口。"); }
+        else { inspectionCancellation?.Cancel(); folderSizeCancellation?.Cancel(); }
+    }
+
+    private void OnCloseWindow(object sender, RoutedEventArgs e) => Close();
+    private void OnMinimizeWindow(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+
+    private void OnMaximizeWindow(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
+        else SystemCommands.MaximizeWindow(this);
+    }
+
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        if (MaximizeGlyph == null) return;
+        MaximizeGlyph.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
+        MaximizeWindowButton.ToolTip = WindowState == WindowState.Maximized ? "还原" : "最大化";
+    }
+
+    private void OnNavigation(object sender, RoutedEventArgs e)
+    {
+        if (MainTabs != null && sender is RadioButton { Tag: string index }) MainTabs.SelectedIndex = int.Parse(index);
+    }
+
+    private void OnPageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (MainTabs == null || !ReferenceEquals(e.OriginalSource, MainTabs)) return;
+        var navigation = new[] { Nav0, Nav1, Nav2, Nav3 };
+        var index = MainTabs.SelectedIndex;
+        if (index < 0 || index >= navigation.Length) return;
+        navigation[index].IsChecked = true;
+        PageTitle.Text = ((TabItem)MainTabs.SelectedItem).Header.ToString();
+        if (index == 1) EnsureGuardAutoDiscoveryStarted();
+        if (index == 2) UpdateElevateButtonVisibility();
+        if (index == 3) { RefreshUnifiedBackups(); RefreshIndexStatus(); }
+    }
+
+    private async void RefreshDrive(string? path = null)
+    {
+        if (driveCards.Count == 0) return;
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(path));
+            var target = driveCards.FirstOrDefault(c => c.Root.Equals(root, StringComparison.OrdinalIgnoreCase));
+            if (target != null)
+            {
+                await UpdateDriveCardAsync(target);
+                return;
+            }
+        }
+        foreach (var card in driveCards)
+            _ = UpdateDriveCardAsync(card);
+    }
+}

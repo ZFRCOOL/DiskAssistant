@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+
+MAX_BYTES=5242880
+
+git -c core.quotepath=false diff --cached --name-only --diff-filter=ACM | while IFS= read -r file; do
+  [ -z "$file" ] && continue
+
+  case "$file" in
+    dist/*|artifacts/*|.tools/*|.test-data/*|*/bin/*|*/obj/*|bin/*|obj/*)
+      echo "[pre-commit] 禁止提交构建产物或本机临时目录文件: $file" >&2
+      exit 1
+      ;;
+  esac
+
+  size=$(git cat-file -s ":0:$file" 2>/dev/null || echo 0)
+  if [ "$size" -gt "$MAX_BYTES" ]; then
+    echo "[pre-commit] 禁止提交超过 5 MB 的大文件 ($size bytes): $file" >&2
+    exit 1
+  fi
+done
