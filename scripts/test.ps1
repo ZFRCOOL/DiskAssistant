@@ -71,6 +71,7 @@ if ($exitCode -eq 0 -and -not $KeepSandbox -and -not ($testArgs -contains '--kee
     Remove-SafeDirectory -Path $fixtureRoot
     Remove-SafeDirectory -Path $fixtureTarget
     Remove-SafeDirectory -Path (Join-Path $script:ProjectRoot '.test-data\runs')
+    Remove-SafeDirectory -Path (Join-Path $script:ProjectRoot '.test-data\disk-tree')
     Remove-TestDataIfEmpty
 }
 
