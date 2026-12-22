@@ -125,7 +125,12 @@ public static class AppInventory
     }
 }
 
-public record UninstallOutcome(bool Verified, bool RestartRequired, string Message);
+public record UninstallOutcome(
+    bool Verified,
+    bool RestartRequired,
+    string Message,
+    bool SkippedByUser = false,
+    bool RegistryEntryStillPresent = false);
 public static class UninstallService
 {
     private static readonly string[] BlockedShellHosts =
@@ -259,6 +264,7 @@ public static class UninstallService
 
         var isAdmin = IsProcessAdmin();
         var needsRunAs = !isAdmin && app.Hive == RegistryHive.LocalMachine;
+        var hadLocationDir = !string.IsNullOrWhiteSpace(app.Location) && Directory.Exists(app.Location);
         var psi = needsRunAs
             ? new ProcessStartInfo(program, arguments) { UseShellExecute = true, Verb = "runas" }
             : new ProcessStartInfo(program, arguments) { UseShellExecute = false };
@@ -278,6 +284,18 @@ public static class UninstallService
         var exeRemains = !string.IsNullOrWhiteSpace(app.Location) && Directory.Exists(app.Location) &&
                          Directory.EnumerateFiles(app.Location, "*.exe", SearchOption.TopDirectoryOnly).Any();
 
+        if (waitResult.SkippedByUser)
+        {
+            return new(
+                true,
+                false,
+                remains
+                    ? "已结束等待，检测到官方卸载登记项仍在，将立即深度扫描注册表与残留目录。"
+                    : "已结束等待，将立即深度扫描注册表与文件残留。",
+                SkippedByUser: true,
+                RegistryEntryStillPresent: remains);
+        }
+
         if (!remains && !exeRemains)
             return new(true, false, waitResult.ExemptedBrowserLeftover
                 ? "卸载已完成（已忽略卸载程序弹出的浏览器页面），应用注册项与主程序已移除。"
@@ -285,6 +303,15 @@ public static class UninstallService
 
         if (!remains && exeRemains)
             return new(true, false, "应用卸载登记项已移除，安装目录仍残留部分可执行文件，建议在后续窗口中彻底清理。");
+
+        if (remains && hadLocationDir && !Directory.Exists(app.Location))
+        {
+            return new(
+                true,
+                false,
+                "应用安装目录已移除，但仍残留卸载登记项，即将弹出残留清理窗口。",
+                RegistryEntryStillPresent: true);
+        }
 
         return new(false, false, waitResult.TimedOut
             ? "等待官方向导超时，若向导已完成请刷新，或尝试「强制卸载」。"

@@ -402,7 +402,7 @@
               <!-- 页面 2：软件卸载（Geek 级） -->
               <TabItem Header="软件卸载">
                 <Grid>
-                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
                   <DockPanel Grid.Row="0" Margin="0,2,0,10">
                     <TextBlock x:Name="AppInventorySummary" DockPanel.Dock="Right" VerticalAlignment="Bottom" Style="{StaticResource Caption}" Margin="12,0,0,4"/>
@@ -420,7 +420,8 @@
                           <RadioButton x:Name="AppFilterStoreButton" GroupName="AppFilterModes" Content="微软商店应用" Style="{StaticResource PillRadio}" Checked="OnAppFilterChanged"/>
                           <RadioButton x:Name="AppFilterLargeButton" GroupName="AppFilterModes" Content="大体积 &gt;500MB" Style="{StaticResource PillRadio}" Checked="OnAppFilterChanged"/>
                           <RadioButton x:Name="AppFilterRecentButton" GroupName="AppFilterModes" Content="近期安装" Style="{StaticResource PillRadio}" Checked="OnAppFilterChanged"/>
-                          <RadioButton x:Name="AppFilterOrphanButton" GroupName="AppFilterModes" Content="失效残留项" Style="{StaticResource PillRadio}" Margin="0" Checked="OnAppFilterChanged"/>
+                          <RadioButton x:Name="AppFilterOrphanButton" GroupName="AppFilterModes" Content="失效残留项" Style="{StaticResource PillRadio}" Checked="OnAppFilterChanged"/>
+                          <RadioButton x:Name="AppFilterPendingResidueButton" GroupName="AppFilterModes" Content="待清残留" Style="{StaticResource PillRadio}" Margin="0" Checked="OnAppFilterChanged"/>
                         </StackPanel>
                         <Button x:Name="AppElevateButton" DockPanel.Dock="Right" Content="以管理员运行" Style="{StaticResource Quiet}" Padding="9,5" Click="OnElevateForApps" ToolTip="重启为管理员以直接修改 HKLM 全局区软件"/>
                       </DockPanel>
@@ -443,18 +444,43 @@
                     </StackPanel>
                   </Border>
 
-                  <Border Grid.Row="2" Style="{StaticResource Card}" ClipToBounds="True" Padding="1" MinHeight="220">
-                    <DataGrid x:Name="AppsGrid" SelectionChanged="OnAppSelected" RowHeight="54" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                  <!-- 顶部醒目状态横幅：卸载等待引导 & 待清残留再次清理入口 -->
+                  <StackPanel Grid.Row="2">
+                    <Border x:Name="UninstallWaitBanner" Visibility="Collapsed" Background="#EAF5EE" BorderBrush="#8FC4A8" BorderThickness="1" CornerRadius="12" Padding="14,10" Margin="0,0,0,10">
+                      <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                          <Button x:Name="SkipWaitButton" Content="向导已结束，立即扫残留" Style="{StaticResource Primary}" Padding="14,7" Margin="0,0,6,0" Click="OnSkipUninstallWait"/>
+                          <Button x:Name="StopUninstallButton" Content="停止等待" Style="{StaticResource Quiet}" Padding="10,7" Click="OnCancel"/>
+                        </StackPanel>
+                        <TextBlock x:Name="UninstallWaitText" Text="正在等待官方卸载程序完成，结束后将自动弹出残留与注册表清理窗口…" Foreground="#1F533E" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
+                      </DockPanel>
+                    </Border>
+
+                    <Border x:Name="PendingResidueBanner" Visibility="Collapsed" Background="#FFF8EC" BorderBrush="#E8C98F" BorderThickness="1" CornerRadius="12" Padding="14,10" Margin="0,0,0,10">
+                      <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                          <Button x:Name="BannerCleanPendingButton" Content="立即清理残留" Style="{StaticResource Primary}" Padding="14,7" Margin="0,0,6,0" Click="OnBannerCleanPendingResidue"/>
+                          <Button x:Name="BannerViewPendingButton" Content="查看全部待清" Padding="11,7" Click="OnBannerViewPendingResidues"/>
+                        </StackPanel>
+                        <TextBlock x:Name="PendingResidueBannerText" Text="" Foreground="#7A4E0F" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
+                      </DockPanel>
+                    </Border>
+                  </StackPanel>
+
+                  <Border Grid.Row="3" Style="{StaticResource Card}" ClipToBounds="True" Padding="1" MinHeight="220">
+                    <DataGrid x:Name="AppsGrid" SelectionChanged="OnAppSelected" MouseDoubleClick="OnAppsGridDoubleClick" PreviewMouseRightButtonDown="OnAppsGridPreviewMouseRightButtonDown" ContextMenuOpening="OnAppsGridContextMenuOpening" RowHeight="54" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                       <DataGrid.ContextMenu>
                         <ContextMenu>
-                          <MenuItem Header="卸载软件" Click="OnUninstall"/>
+                          <MenuItem x:Name="CtxUninstall" Header="卸载软件" Click="OnUninstall"/>
                           <MenuItem x:Name="CtxQuietUninstall" Header="静默卸载（自动跳过向导）" Click="OnQuietUninstall"/>
-                          <MenuItem Header="强制卸载（跳过官方卸载器，连根拔除）" Click="OnForceUninstall"/>
-                          <MenuItem Header="仅扫描注册表与文件残留" Click="OnScanResidue"/>
-                          <Separator/>
+                          <MenuItem x:Name="CtxForceUninstall" Header="强制卸载（跳过官方卸载器，连根拔除）" Click="OnForceUninstall"/>
+                          <MenuItem x:Name="CtxScanResidue" Header="仅扫描注册表与文件残留" Click="OnScanResidue"/>
+                          <MenuItem x:Name="CtxCleanPending" Header="重新扫描并清理残留" Visibility="Collapsed" Click="OnCleanSelectedPendingResidue"/>
+                          <MenuItem x:Name="CtxDismissPending" Header="忽略此待清记录" Visibility="Collapsed" Click="OnDismissSelectedPendingResidue"/>
+                          <Separator x:Name="CtxAppSeparator"/>
                           <MenuItem x:Name="CtxOpenLocation" Header="打开安装目录 ↗" Click="OnOpenAppLocation"/>
                           <MenuItem x:Name="CtxOpenRegistry" Header="在注册表编辑器中定位 ↗" Click="OnOpenAppRegistry"/>
-                          <MenuItem Header="网页搜索此软件信息 ↗" Click="OnSearchAppWeb"/>
+                          <MenuItem x:Name="CtxSearchWeb" Header="网页搜索此软件信息 ↗" Click="OnSearchAppWeb"/>
                         </ContextMenu>
                       </DataGrid.ContextMenu>
                       <DataGrid.Columns>
@@ -509,19 +535,19 @@
                     </DataGrid>
                   </Border>
 
-                  <Border Grid.Row="3" Style="{StaticResource Card}" Padding="13" Margin="0,10,0,0">
+                  <Border Grid.Row="4" Style="{StaticResource Card}" Padding="13" Margin="0,10,0,0">
                     <StackPanel>
                       <TextBlock x:Name="AppDetail" Text="选择任意软件即可卸载；若官方卸载器缺失或卡死，可使用「强制卸载」直接拔除文件与注册表。" Foreground="#5F7266" FontSize="12" Margin="0,0,0,10" TextTrimming="CharacterEllipsis"/>
                       <DockPanel>
-                        <CheckBox x:Name="ScanLeftoversCheck" DockPanel.Dock="Left" IsChecked="True" Content="卸载后自动深扫注册表与文件残留（先备份可还原）"/>
+                        <TextBlock x:Name="UninstallAutoHint" DockPanel.Dock="Left" Text="卸载完成后将自动弹出残留与注册表清理窗口，暂不清理可在「待清残留」再次处理。" Foreground="#6D7D72" FontSize="11.5" VerticalAlignment="Center"/>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                           <Button Content="系统设置 ↗" Style="{StaticResource Quiet}" Padding="8,7" Margin="0,0,4,0" Click="OnWindowsApps"/>
                           <Button x:Name="ScanResidueButton" Content="仅扫残留" Padding="11,8" Margin="0,0,6,0" IsEnabled="False" Click="OnScanResidue" ToolTip="直接排查当前软件对应的注册表、右键菜单、计划任务、启动项和残留目录"/>
                           <Button x:Name="ForceUninstallButton" Content="强制卸载" Padding="11,8" Margin="0,0,6,0" IsEnabled="False" Click="OnForceUninstall" ToolTip="检测并结束占用进程，跳过官方卸载器直接连根拔除全套文件与注册表"/>
                           <Button x:Name="QuietUninstallButton" Content="静默卸载" Padding="11,8" Margin="0,0,6,0" IsEnabled="False" Visibility="Collapsed" Click="OnQuietUninstall" ToolTip="自动传递静默参数跳过官方向导"/>
                           <Button x:Name="UninstallButton" Content="卸载软件" Style="{StaticResource Primary}" Padding="16,8" IsEnabled="False" Click="OnUninstall"/>
-                          <Button x:Name="SkipWaitButton" Content="向导已结束，扫残留" Padding="11,8" Margin="6,0,0,0" Visibility="Collapsed" Click="OnSkipUninstallWait"/>
-                          <Button x:Name="StopUninstallButton" Content="停止等待" Style="{StaticResource Quiet}" Padding="8,8" Margin="4,0,0,0" Visibility="Collapsed" Click="OnCancel"/>
+                          <Button x:Name="DismissPendingButton" Content="忽略此记录" Style="{StaticResource Quiet}" Padding="10,8" Margin="0,0,6,0" Visibility="Collapsed" IsEnabled="False" Click="OnDismissSelectedPendingResidue"/>
+                          <Button x:Name="CleanPendingButton" Content="重新扫描并清理残留" Style="{StaticResource Primary}" Padding="16,8" Visibility="Collapsed" IsEnabled="False" Click="OnCleanSelectedPendingResidue"/>
                         </StackPanel>
                       </DockPanel>
                     </StackPanel>

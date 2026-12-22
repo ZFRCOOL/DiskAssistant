@@ -56,6 +56,7 @@ public static class ProcessTreeWaiter
         try
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancelToken, skipWaitToken);
+            bool hadRegistryEntry = !string.IsNullOrWhiteSpace(app.RegistryPath) && IsUninstallEntryPresent(app);
             DateTime launchUtc = DateTime.UtcNow;
             try { launchUtc = rootProcess.StartTime.ToUniversalTime().AddSeconds(-2); } catch { }
 
@@ -102,6 +103,19 @@ public static class ProcessTreeWaiter
 
                     if (AreOnlyExemptProcesses(names))
                         return new(exitCode, false, false, true);
+
+                    if (hadRegistryEntry && !IsUninstallEntryPresent(app) && !HasActiveUninstallerChild(app, launchUtc))
+                    {
+                        try
+                        {
+                            await Task.Delay(1200, linked.Token);
+                        }
+                        catch (OperationCanceledException) when (skipWaitToken.IsCancellationRequested && !cancelToken.IsCancellationRequested)
+                        {
+                            return new(exitCode, false, true, false);
+                        }
+                        return new(exitCode, false, false, false);
+                    }
 
                     try
                     {

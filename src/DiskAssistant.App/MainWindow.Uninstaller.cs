@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Principal;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using DiskAssistant.Core;
 
@@ -22,6 +23,8 @@ public partial class MainWindow
             App = app;
             measuredBytes = app.EstimatedBytes;
             sizeMeasured = app.EstimatedBytes > 0 || string.IsNullOrWhiteSpace(app.Location);
+            InstallDateText = string.IsNullOrEmpty(app.InstallDateText) ? "—" : app.InstallDateText;
+            SortDateText = app.InstallDateText;
 
             if (app.IsOrphaned)
             {
@@ -54,11 +57,29 @@ public partial class MainWindow
                 : $"{app.Publisher}  ·  {app.Location}{(app.IsLocationInferred ? "（自动定位）" : "")}";
         }
 
+        public AppRowItem(PendingResidueRecord pending)
+        {
+            PendingRecord = pending;
+            App = pending.App;
+            measuredBytes = pending.LastResidueBytes;
+            sizeMeasured = true;
+            var localTime = pending.UninstalledUtc.ToLocalTime();
+            InstallDateText = localTime.ToString("yyyy-MM-dd");
+            SortDateText = localTime.ToString("yyyyMMddHHmmss");
+            BadgeText = "待清残留";
+            BadgeKind = "warn";
+            SubtitleText = pending.LastResidueCount > 0
+                ? $"上次扫出 {pending.LastResidueCount} 项残留 · 卸载于 {localTime:MM-dd HH:mm}"
+                : $"{(string.IsNullOrWhiteSpace(pending.LastNote) ? "待深扫注册表与文件残留" : pending.LastNote)} · {localTime:MM-dd HH:mm}";
+        }
+
+        public PendingResidueRecord? PendingRecord { get; }
         public InstalledApp App { get; }
         public string Name => App.Name;
         public string Publisher => App.Publisher;
         public string Version => App.Version;
-        public string InstallDateText => string.IsNullOrEmpty(App.InstallDateText) ? "—" : App.InstallDateText;
+        public string InstallDateText { get; }
+        public string SortDateText { get; }
         public string BadgeText { get; }
         public string BadgeKind { get; }
         public string SubtitleText { get; }
@@ -80,6 +101,11 @@ public partial class MainWindow
         {
             get
             {
+                if (PendingRecord != null)
+                {
+                    if (measuredBytes > 0) return Format.Bytes(measuredBytes);
+                    return PendingRecord.LastResidueCount > 0 ? $"{PendingRecord.LastResidueCount} 项" : "待深扫";
+                }
                 if (measuredBytes > 0) return Format.Bytes(measuredBytes);
                 if (!sizeMeasured && !string.IsNullOrWhiteSpace(App.Location)) return "测算中…";
                 return "未提供";
@@ -97,11 +123,16 @@ public partial class MainWindow
         public event PropertyChangedEventHandler? PropertyChanged;
     }
 
-    private enum AppFilterMode { AllDesktop, Store, Large, Recent, Orphan }
+    private enum AppFilterMode { AllDesktop, Store, Large, Recent, Orphan, PendingResidue }
 
+    private readonly PendingResidueStore pendingResidueStore = Environment.GetCommandLineArgs().Contains("--smoke")
+        ? new PendingResidueStore(Path.Combine(Environment.CurrentDirectory, ".test-data", "ui-smoke-pending"))
+        : PendingResidueStore.Default;
     private IReadOnlyList<InstalledApp> storeApps = [];
     private IReadOnlyList<AppRowItem> desktopRows = [];
     private IReadOnlyList<AppRowItem> storeRows = [];
+    private IReadOnlyList<PendingResidueRecord> pendingResidues = [];
+    private IReadOnlyList<AppRowItem> pendingRows = [];
     private bool storeAppsLoaded;
     private bool storeAppsLoading;
     private CancellationTokenSource? appEnrichCts;
@@ -223,7 +254,48 @@ public partial class MainWindow
         if (AppFilterLargeButton?.IsChecked == true) return AppFilterMode.Large;
         if (AppFilterRecentButton?.IsChecked == true) return AppFilterMode.Recent;
         if (AppFilterOrphanButton?.IsChecked == true) return AppFilterMode.Orphan;
+        if (AppFilterPendingResidueButton?.IsChecked == true) return AppFilterMode.PendingResidue;
         return AppFilterMode.AllDesktop;
+    }
+
+    private void RefreshPendingResidues()
+    {
+        pendingResidues = pendingResidueStore.List();
+        pendingRows = pendingResidues.Select(p => new AppRowItem(p)).ToArray();
+
+        if (AppFilterPendingResidueButton != null)
+        {
+            AppFilterPendingResidueButton.Content = pendingResidues.Count > 0
+                ? $"待清残留 ({pendingResidues.Count})"
+                : "待清残留";
+        }
+
+        if (PendingResidueBanner != null && PendingResidueBannerText != null)
+        {
+            if (pendingResidues.Count == 0)
+            {
+                PendingResidueBanner.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                var latest = pendingResidues[0];
+                var countHint = latest.LastResidueCount > 0 ? $"，约 {latest.LastResidueCount} 项残留" : "";
+                PendingResidueBannerText.Text = pendingResidues.Count == 1
+                    ? $"「{latest.App.Name}」尚有卸载后的残留与注册表未清理{countHint}"
+                    : $"有 {pendingResidues.Count} 款已卸载软件尚有残留与注册表未清理（最近：{latest.App.Name}{countHint}）";
+                PendingResidueBanner.Visibility = Visibility.Visible;
+                if (BannerCleanPendingButton != null)
+                {
+                    BannerCleanPendingButton.Content = pendingResidues.Count == 1 ? "立即清理残留" : "去处理待清残留";
+                    BannerCleanPendingButton.IsEnabled = !busy;
+                }
+                if (BannerViewPendingButton != null)
+                    BannerViewPendingButton.Visibility = pendingResidues.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        if (GetCurrentAppFilterMode() == AppFilterMode.PendingResidue)
+            FilterApps();
     }
 
     private void FilterApps()
@@ -232,7 +304,12 @@ public partial class MainWindow
         var mode = GetCurrentAppFilterMode();
         var query = Search.Text.Trim();
 
-        IEnumerable<AppRowItem> source = mode == AppFilterMode.Store ? storeRows : desktopRows;
+        IEnumerable<AppRowItem> source = mode switch
+        {
+            AppFilterMode.Store => storeRows,
+            AppFilterMode.PendingResidue => pendingRows,
+            _ => desktopRows
+        };
 
         source = mode switch
         {
@@ -252,16 +329,19 @@ public partial class MainWindow
         }
 
         var sortIndex = AppSortCombo?.SelectedIndex ?? 0;
-        var ordered = sortIndex switch
-        {
-            0 => source.OrderByDescending(r => r.EffectiveBytes).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
-            1 => source.OrderByDescending(r => r.App.InstallDateText, StringComparer.Ordinal).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
-            _ => source.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
-        };
+        var ordered = mode == AppFilterMode.PendingResidue && sortIndex == 0
+            ? source
+            : sortIndex switch
+            {
+                0 => source.OrderByDescending(r => r.EffectiveBytes).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
+                1 => source.OrderByDescending(r => r.SortDateText, StringComparer.Ordinal).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
+                _ => source.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            };
 
         var result = ordered.ToArray();
         AppsGrid.ItemsSource = result;
         UpdateAppInventorySummary();
+        UpdateUninstallerActionButtons(AppsGrid.SelectedItem as AppRowItem);
     }
 
     private void UpdateAppInventorySummary()
@@ -269,6 +349,13 @@ public partial class MainWindow
         if (AppInventorySummary == null || AppsGrid == null) return;
         var shown = AppsGrid.ItemsSource as IReadOnlyList<AppRowItem> ?? [];
         var totalBytes = shown.Sum(r => r.EffectiveBytes);
+        if (GetCurrentAppFilterMode() == AppFilterMode.PendingResidue)
+        {
+            AppInventorySummary.Text = shown.Count == 0
+                ? "当前没有待清残留记录"
+                : $"待清理残留 {shown.Count} 款（涉及残留文件约 {Format.Bytes(totalBytes)}）";
+            return;
+        }
         var orphanCount = desktopRows.Count(r => r.App.IsOrphaned);
         AppInventorySummary.Text = orphanCount > 0
             ? $"当前显示 {shown.Count} 款（约 {Format.Bytes(totalBytes)}）· 发现 {orphanCount} 个失效项"
@@ -311,37 +398,164 @@ public partial class MainWindow
 
     private void OnAppSelected(object sender, SelectionChangedEventArgs e)
     {
-        var app = GetSelectedInstalledApp();
-        if (app == null)
+        var row = AppsGrid?.SelectedItem as AppRowItem;
+        UpdateUninstallerActionButtons(row);
+        if (row == null) return;
+
+        var app = row.App;
+        var pathHint = string.IsNullOrWhiteSpace(app.Location) ? "未检测到本地目录" : app.Location;
+        if (row.PendingRecord is { } pending)
         {
-            UninstallButton.IsEnabled = false;
-            if (ScanResidueButton != null) ScanResidueButton.IsEnabled = false;
-            if (ForceUninstallButton != null) ForceUninstallButton.IsEnabled = false;
-            if (QuietUninstallButton != null)
-            {
-                QuietUninstallButton.IsEnabled = false;
-                QuietUninstallButton.Visibility = Visibility.Collapsed;
-            }
+            AppDetail.Text = pending.LastResidueCount > 0
+                ? $"[待清残留] {app.Name}（{pathHint}）— 上次扫出 {pending.LastResidueCount} 项残留，点击右侧「重新扫描并清理残留」即可弹出清理窗口。"
+                : $"[待清残留] {app.Name}（{pathHint}）— 点击右侧「重新扫描并清理残留」立即排查注册表与残留文件。";
             return;
         }
 
-        var pathHint = string.IsNullOrWhiteSpace(app.Location) ? "未检测到本地目录" : app.Location;
         AppDetail.Text = app.IsOrphaned
             ? $"[失效残留项] {pathHint} — 原卸载程序已丢失，建议直接点击「强制卸载」或「仅扫残留」连根清除。"
             : $"{app.Description}  安装位置：{pathHint}";
+    }
 
-        UninstallButton.IsEnabled = !busy;
-        if (ScanResidueButton != null) ScanResidueButton.IsEnabled = !busy;
-        if (ForceUninstallButton != null) ForceUninstallButton.IsEnabled = !busy;
-        if (QuietUninstallButton != null)
+    private void UpdateUninstallerActionButtons(AppRowItem? row)
+    {
+        var inPendingMode = GetCurrentAppFilterMode() == AppFilterMode.PendingResidue || row?.PendingRecord != null;
+        var app = row?.App;
+
+        if (inPendingMode)
         {
-            var canQuiet = app.CanQuietUninstall && app.Kind != AppKind.StorePackage;
-            QuietUninstallButton.Visibility = canQuiet ? Visibility.Visible : Visibility.Collapsed;
-            QuietUninstallButton.IsEnabled = !busy && canQuiet;
+            UninstallButton.Visibility = Visibility.Collapsed;
+            if (ScanResidueButton != null) ScanResidueButton.Visibility = Visibility.Collapsed;
+            if (ForceUninstallButton != null) ForceUninstallButton.Visibility = Visibility.Collapsed;
+            if (QuietUninstallButton != null) QuietUninstallButton.Visibility = Visibility.Collapsed;
+            if (CleanPendingButton != null)
+            {
+                CleanPendingButton.Visibility = Visibility.Visible;
+                CleanPendingButton.IsEnabled = !busy && row?.PendingRecord != null;
+            }
+            if (DismissPendingButton != null)
+            {
+                DismissPendingButton.Visibility = Visibility.Visible;
+                DismissPendingButton.IsEnabled = !busy && row?.PendingRecord != null;
+            }
         }
-        if (CtxQuietUninstall != null) CtxQuietUninstall.IsEnabled = app.CanQuietUninstall;
+        else
+        {
+            UninstallButton.Visibility = Visibility.Visible;
+            UninstallButton.IsEnabled = !busy && app != null;
+            if (ScanResidueButton != null)
+            {
+                ScanResidueButton.Visibility = Visibility.Visible;
+                ScanResidueButton.IsEnabled = !busy && app != null;
+            }
+            if (ForceUninstallButton != null)
+            {
+                ForceUninstallButton.Visibility = Visibility.Visible;
+                ForceUninstallButton.IsEnabled = !busy && app != null;
+            }
+            if (QuietUninstallButton != null)
+            {
+                var canQuiet = app != null && app.CanQuietUninstall && app.Kind != AppKind.StorePackage;
+                QuietUninstallButton.Visibility = canQuiet ? Visibility.Visible : Visibility.Collapsed;
+                QuietUninstallButton.IsEnabled = !busy && canQuiet;
+            }
+            if (CleanPendingButton != null) CleanPendingButton.Visibility = Visibility.Collapsed;
+            if (DismissPendingButton != null) DismissPendingButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnAppsGridPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var row = FindVisualAncestor<DataGridRow>(e.OriginalSource as DependencyObject);
+        if (row?.Item is AppRowItem item)
+        {
+            AppsGrid.SelectedItem = item;
+            row.IsSelected = true;
+        }
+    }
+
+    private void OnAppsGridContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        var row = AppsGrid?.SelectedItem as AppRowItem;
+        if (row == null)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        var isPending = row.PendingRecord != null || GetCurrentAppFilterMode() == AppFilterMode.PendingResidue;
+        var app = row.App;
+        if (CtxUninstall != null) CtxUninstall.Visibility = isPending ? Visibility.Collapsed : Visibility.Visible;
+        if (CtxQuietUninstall != null)
+        {
+            CtxQuietUninstall.Visibility = isPending ? Visibility.Collapsed : Visibility.Visible;
+            CtxQuietUninstall.IsEnabled = app.CanQuietUninstall;
+        }
+        if (CtxForceUninstall != null) CtxForceUninstall.Visibility = isPending ? Visibility.Collapsed : Visibility.Visible;
+        if (CtxScanResidue != null) CtxScanResidue.Visibility = isPending ? Visibility.Collapsed : Visibility.Visible;
+        if (CtxCleanPending != null) CtxCleanPending.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
+        if (CtxDismissPending != null) CtxDismissPending.Visibility = isPending ? Visibility.Visible : Visibility.Collapsed;
         if (CtxOpenLocation != null) CtxOpenLocation.IsEnabled = !string.IsNullOrWhiteSpace(app.Location) && Directory.Exists(app.Location);
         if (CtxOpenRegistry != null) CtxOpenRegistry.IsEnabled = app.Kind == AppKind.Win32 && !string.IsNullOrWhiteSpace(app.RegistryPath);
+    }
+
+    private async void OnAppsGridDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (busy) return;
+        if (AppsGrid?.SelectedItem is AppRowItem { PendingRecord: { } pending })
+        {
+            await RunResidueScanAndCleanAsync(
+                pending.App,
+                fromUninstall: true,
+                forceMode: pending.ForceMode,
+                pendingRecordId: pending.Id);
+        }
+    }
+
+    private async void OnBannerCleanPendingResidue(object sender, RoutedEventArgs e)
+    {
+        if (busy || pendingResidues.Count == 0) return;
+        if (pendingResidues.Count == 1)
+        {
+            var only = pendingResidues[0];
+            await RunResidueScanAndCleanAsync(
+                only.App,
+                fromUninstall: true,
+                forceMode: only.ForceMode,
+                pendingRecordId: only.Id);
+            return;
+        }
+
+        SwitchToPendingResidueTab();
+    }
+
+    private void OnBannerViewPendingResidues(object sender, RoutedEventArgs e) => SwitchToPendingResidueTab();
+
+    private void SwitchToPendingResidueTab()
+    {
+        if (AppFilterPendingResidueButton == null) return;
+        AppFilterPendingResidueButton.IsChecked = true;
+        FilterApps();
+        if (AppsGrid.Items.Count > 0)
+            AppsGrid.SelectedIndex = 0;
+    }
+
+    private async void OnCleanSelectedPendingResidue(object sender, RoutedEventArgs e)
+    {
+        if (busy || AppsGrid?.SelectedItem is not AppRowItem { PendingRecord: { } pending }) return;
+        await RunResidueScanAndCleanAsync(
+            pending.App,
+            fromUninstall: true,
+            forceMode: pending.ForceMode,
+            pendingRecordId: pending.Id);
+    }
+
+    private void OnDismissSelectedPendingResidue(object sender, RoutedEventArgs e)
+    {
+        if (busy || AppsGrid?.SelectedItem is not AppRowItem { PendingRecord: { } pending }) return;
+        pendingResidueStore.Remove(pending.Id);
+        RefreshPendingResidues();
+        AppDetail.Text = $"已忽略「{pending.App.Name}」的待清残留提醒。";
     }
 
     private void OnElevateForApps(object sender, RoutedEventArgs e)
@@ -378,15 +592,13 @@ public partial class MainWindow
         var app = GetSelectedInstalledApp();
         if (busy || app == null) return;
 
-        bool scanLeftovers = ScanLeftoversCheck?.IsChecked == true;
         var modeTitle = quiet ? "静默卸载 " + app.Name : "卸载 " + app.Name;
         var modeDesc = quiet
             ? "将使用静默参数自动完成卸载（不弹出或尽量少弹出向导窗口）。"
             : "将调用官方卸载程序并追踪全部派生子进程（自动忽略卸载后弹出的调查网页）。";
 
         if (!ActionDialog.Confirm(this, modeTitle,
-            $"{app.Description}\n\n{modeDesc}\n卸载前请保存正在编辑的内容。" +
-            (scanLeftovers ? "\n完成后将自动深度扫描十大域注册表与残留目录（删除前全量备份）。" : ""),
+            $"{app.Description}\n\n{modeDesc}\n卸载前请保存正在编辑的内容。\n卸载完成后将默认自动深度扫描十大域注册表与残留目录，并弹出清理窗口由你确认或取消。",
             quiet ? "开始静默卸载" : "确认卸载"))
             return;
 
@@ -394,10 +606,14 @@ public partial class MainWindow
         cancellation.Dispose(); cancellation = new();
         skipUninstallWaitCts?.Dispose();
         skipUninstallWaitCts = new();
-        if (SkipWaitButton != null) SkipWaitButton.Visibility = Visibility.Visible;
+        if (UninstallWaitText != null)
+            UninstallWaitText.Text = $"正在等待「{app.Name}」官方卸载程序完成，结束后将自动弹出残留与注册表清理窗口…";
+        if (UninstallWaitBanner != null)
+            UninstallWaitBanner.Visibility = Visibility.Visible;
 
         bool verified = false;
         bool restartRequired = false;
+        bool registryStillPresent = false;
         string summaryMessage = "";
         try
         {
@@ -406,6 +622,7 @@ public partial class MainWindow
                 UninstallService.RunAsync(app, cancellation.Token, quiet, skipUninstallWaitCts.Token));
             verified = result.Verified;
             restartRequired = result.RestartRequired;
+            registryStillPresent = result.RegistryEntryStillPresent;
             summaryMessage = result.Message;
             if (!OperationLog.TryWrite("uninstall-result", new { app.Name, result, summaryMessage }))
                 summaryMessage += "\n操作记录未能写入。";
@@ -414,21 +631,37 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
-            summaryMessage = "已停止等待。若卸载程序仍在运行，请在完成后刷新列表。";
+            await RefreshAppsAsync();
+            var stillInstalled = apps.Any(a =>
+                a.RegistryPath == app.RegistryPath && a.Hive == app.Hive && a.View == app.View);
+            if (!stillInstalled)
+            {
+                pendingResidueStore.Upsert(app, 0, 0, forceMode: false, lastNote: "卸载等待被手动停止，建议重新扫描残留");
+                RefreshPendingResidues();
+                summaryMessage = $"「{app.Name}」已从已安装列表移除，已保留到「待清残留」入口以便随时清理。";
+            }
+            else
+            {
+                summaryMessage = "已停止等待。若官方卸载仍在运行，完成后可在列表右键「仅扫残留」。";
+            }
             AppDetail.Text = summaryMessage;
         }
         catch (Exception ex) { ShowError(ex); }
         finally
         {
-            if (SkipWaitButton != null) SkipWaitButton.Visibility = Visibility.Collapsed;
+            if (UninstallWaitBanner != null) UninstallWaitBanner.Visibility = Visibility.Collapsed;
             SetBusy(false, "卸载结束");
         }
 
-        if (verified && scanLeftovers)
+        if (verified)
         {
-            await RunResidueScanAndCleanAsync(app, fromUninstall: true, forceMode: false, baseUninstallMessage: summaryMessage);
+            await RunResidueScanAndCleanAsync(
+                app,
+                fromUninstall: true,
+                forceMode: registryStillPresent,
+                baseUninstallMessage: summaryMessage);
         }
-        else if (!verified && !restartRequired && !string.IsNullOrEmpty(summaryMessage) && app.Kind == AppKind.Win32)
+        else if (!restartRequired && !string.IsNullOrEmpty(summaryMessage) && app.Kind == AppKind.Win32)
         {
             if (ActionDialog.Confirm(this, "改用强制卸载？",
                 summaryMessage + "\n\n如果官方向导已经卡死、报错或找不到卸载程序，可以改用「强制卸载」直接结束占用进程并拔除全部文件与注册表。",
@@ -496,7 +729,8 @@ public partial class MainWindow
         InstalledApp app,
         bool fromUninstall,
         bool forceMode,
-        string? baseUninstallMessage = null)
+        string? baseUninstallMessage = null,
+        string? pendingRecordId = null)
     {
         SetBusy(true, $"正在深度扫描「{app.Name}」十大域注册表与文件残留…");
         cancellation.Dispose(); cancellation = new();
@@ -514,19 +748,44 @@ public partial class MainWindow
 
         if (found.Count == 0)
         {
+            if (pendingRecordId != null)
+            {
+                pendingResidueStore.Remove(pendingRecordId);
+                RefreshPendingResidues();
+            }
+            else if (fromUninstall)
+            {
+                pendingResidueStore.RemoveByApp(app);
+                RefreshPendingResidues();
+            }
+
             var msg = fromUninstall
-                ? (baseUninstallMessage + "\n\n深度检查十大域未发现多余注册表或目录残留，非常干净。")
+                ? ((string.IsNullOrEmpty(baseUninstallMessage) ? "" : baseUninstallMessage + "\n\n") +
+                   "深度检查十大域未发现多余注册表或目录残留，非常干净。")
                 : $"未检测到「{app.Name}」的明显独立残留项。";
             AppDetail.Text = msg;
             ActionDialog.Info(this, fromUninstall ? "卸载完成" : "扫描结果", msg);
             return;
         }
 
+        var fileBytes = found
+            .Where(i => i.Kind is ResidueKind.Directory or ResidueKind.ShortcutFile)
+            .Sum(i => i.Bytes);
+
+        if (fromUninstall || pendingRecordId != null)
+        {
+            var saved = pendingResidueStore.Upsert(app, found.Count, fileBytes, forceMode);
+            pendingRecordId = saved.Id;
+        }
+
         var promptResult = UninstallLeftoversDialog.Prompt(this, app, found);
         if (promptResult == null || promptResult.SelectedItems.Count == 0)
         {
-            if (fromUninstall && !string.IsNullOrEmpty(baseUninstallMessage))
-                ActionDialog.Info(this, "卸载结果", baseUninstallMessage + "\n\n已保留扫描到的残留项。");
+            if (fromUninstall || pendingRecordId != null)
+            {
+                RefreshPendingResidues();
+                AppDetail.Text = $"已暂缓清理「{app.Name}」的 {found.Count} 项残留，随时可点击上方「立即清理残留」或「待清残留」再次清理。";
+            }
             return;
         }
 
@@ -539,6 +798,27 @@ public partial class MainWindow
                 ? await ElevatedCleanWorker.RunElevatedAsync(app, promptResult.SelectedItems, token: cancellation.Token)
                 : await Task.Run(() => UninstallResidueScanner.Clean(app, promptResult.SelectedItems));
 
+            bool allSelected = promptResult.SelectedItems.Count == found.Count;
+            bool fullyCleaned = allSelected && cleanup.Skipped == 0;
+            if (pendingRecordId != null || fromUninstall)
+            {
+                if (fullyCleaned)
+                {
+                    if (pendingRecordId != null) pendingResidueStore.Remove(pendingRecordId);
+                    else pendingResidueStore.RemoveByApp(app);
+                }
+                else
+                {
+                    var remaining = Math.Max(1, (found.Count - promptResult.SelectedItems.Count) + cleanup.Skipped);
+                    var remainingBytes = found
+                        .Except(promptResult.SelectedItems)
+                        .Where(i => i.Kind is ResidueKind.Directory or ResidueKind.ShortcutFile)
+                        .Sum(i => i.Bytes);
+                    pendingResidueStore.Upsert(app, remaining, remainingBytes, forceMode, "部分残留尚待清理");
+                }
+                RefreshPendingResidues();
+            }
+
             RefreshUnifiedBackups();
             RefreshDrive();
             await RefreshAppsAsync();
@@ -547,7 +827,7 @@ public partial class MainWindow
                          (cleanup.Skipped > 0 ? $"\n跳过 {cleanup.Skipped} 项（可能是权限不足或文件正被占用）：\n" + string.Join("\n", cleanup.Errors.Take(5)) : "") +
                          (cleanup.BackupFiles.Count > 0 ? "\n\n全部注册表修改已自动备份，可在「还原与工具」随时一键撤回。" : "");
             AppDetail.Text = detail;
-            ActionDialog.Info(this, "残留清理完成", (fromUninstall ? baseUninstallMessage + "\n\n" : "") + detail);
+            ActionDialog.Info(this, "残留清理完成", (fromUninstall && !string.IsNullOrEmpty(baseUninstallMessage) ? baseUninstallMessage + "\n\n" : "") + detail);
         }
         catch (OperationCanceledException ex)
         {

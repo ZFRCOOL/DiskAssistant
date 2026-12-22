@@ -322,6 +322,7 @@ DiskAssistant.Tests.V3CleanupTests.Run(Check, sandbox);
 DiskAssistant.Tests.V4MemoryAndUninstallTests.Run(Check, sandbox);
 DiskAssistant.Tests.V5GeekUninstallerTests.Run(Check, sandbox, args.Contains("--skip-process-fixtures"));
 DiskAssistant.Tests.DiskPathLocatorTests.Run(Check, sandbox);
+DiskAssistant.Tests.PendingResidueStoreTests.Run(Check, sandbox);
 Check(CacheService.Discover().ToArray().SequenceEqual(CacheService.Discover().ToArray()), "缓存规则发现多次调用保持记录一致");
 var agedDir = Directory.CreateDirectory(Path.Combine(sandbox, "aged-temp")).FullName;
 var freshTmp = Path.Combine(agedDir, "fresh.tmp");

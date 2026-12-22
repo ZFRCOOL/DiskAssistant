@@ -39,11 +39,21 @@ public partial class UninstallLeftoversDialog : Window
         view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(UninstallResidueItem.GroupTitle)));
         ResidueGrid.ItemsSource = view;
         UpdateSummaryState();
+        Loaded += (_, _) =>
+        {
+            Topmost = true;
+            Activate();
+            Focus();
+            Topmost = false;
+        };
     }
 
     public static LeftoverPromptResult? Prompt(Window owner, InstalledApp app, IReadOnlyList<UninstallResidueItem> items)
     {
         if (items.Count == 0) return null;
+        if (owner.WindowState == WindowState.Minimized)
+            owner.WindowState = WindowState.Normal;
+        owner.Activate();
         var dialog = new UninstallLeftoversDialog(owner, app, items);
         if (dialog.ShowDialog() != true) return null;
         var selected = items.Where(i => i.IsSelected).ToArray();

@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         Total.Text = "点击开始检查";
         Total.FontSize = 34;
         await RefreshAppsAsync();
+        RefreshPendingResidues();
         InitializeGuardPage();
         UpdateElevateButtonVisibility();
         var startupScan = Array.IndexOf(arguments, "--scan");
@@ -259,11 +260,17 @@ public partial class MainWindow : Window
         SelectedMigrateButton.IsEnabled = !value && selectedCanMigrate;
         SelectedUninstallButton.IsEnabled = !value;
         CleanButton.IsEnabled = !value && cacheSummaries.Any(s => s.IsSelected && s.Bytes > 0);
-        var hasAppSelected = GetSelectedInstalledApp() != null;
-        UninstallButton.IsEnabled = !value && hasAppSelected;
-        if (ScanResidueButton != null) ScanResidueButton.IsEnabled = !value && hasAppSelected;
-        if (ForceUninstallButton != null) ForceUninstallButton.IsEnabled = !value && hasAppSelected;
-        if (QuietUninstallButton != null) QuietUninstallButton.IsEnabled = !value && (GetSelectedInstalledApp()?.CanQuietUninstall ?? false);
+        var selectedRow = AppsGrid?.SelectedItem as AppRowItem;
+        var hasAppSelected = selectedRow != null;
+        var hasPendingSelected = selectedRow?.PendingRecord != null;
+        UninstallButton.IsEnabled = !value && hasAppSelected && !hasPendingSelected;
+        if (ScanResidueButton != null) ScanResidueButton.IsEnabled = !value && hasAppSelected && !hasPendingSelected;
+        if (ForceUninstallButton != null) ForceUninstallButton.IsEnabled = !value && hasAppSelected && !hasPendingSelected;
+        if (QuietUninstallButton != null) QuietUninstallButton.IsEnabled = !value && !hasPendingSelected && (selectedRow?.App.CanQuietUninstall ?? false);
+        if (CleanPendingButton != null) CleanPendingButton.IsEnabled = !value && hasPendingSelected;
+        if (DismissPendingButton != null) DismissPendingButton.IsEnabled = !value && hasPendingSelected;
+        if (BannerCleanPendingButton != null) BannerCleanPendingButton.IsEnabled = !value && pendingResidues.Count > 0;
+        if (BannerViewPendingButton != null) BannerViewPendingButton.IsEnabled = !value;
         if (RefreshAppsButton != null) RefreshAppsButton.IsEnabled = !value;
         if (GuardApplyEnvButton != null) GuardApplyEnvButton.IsEnabled = !value && GetVisibleEnvGuardItems().Any(i => i.IsSelected && i.CanSelect) && guardDrives.Count > 0;
         if (GuardMigrateFolderButton != null) UpdateFolderMigrateButtonState();
@@ -276,7 +283,6 @@ public partial class MainWindow : Window
         HeaderStatus.Text = value ? "正在处理" : "就绪";
         StopScanButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
         StopDiskButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-        StopUninstallButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task ScanAsync()
