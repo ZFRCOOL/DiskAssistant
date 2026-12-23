@@ -101,6 +101,76 @@ internal static class FastScanTests
         var caseTree = DiskScanService.FromNative(caseLinks, [], CancellationToken.None);
         store.Save(caseTree, caseLinks);
         check(store.Load(folder)?.Result.Root.AllocatedBytes == 8192, "区分大小写的硬链接在恢复后保持唯一分配空间");
+
+        // 切盘性能优化专项测试：IsDirectChildPath / AggregateFromCache / 懒计算 Composition / IsCleanableCachePath
+        check(ScanIndexStore.IsDirectChildPath(@"C:\Users".AsSpan(), @"C:\".AsSpan(), out var childName) && childName.SequenceEqual("Users"),
+            "IsDirectChildPath 正确匹配盘符根直接子目录");
+        check(ScanIndexStore.IsDirectChildPath(@"F:\Games\DCS\bin".AsSpan(), @"F:\Games\DCS".AsSpan(), out var nestedName) && nestedName.SequenceEqual("bin"),
+            "IsDirectChildPath 正确匹配多级直接子项");
+        check(!ScanIndexStore.IsDirectChildPath(@"F:\Games\DCS\bin\app.exe".AsSpan(), @"F:\Games\DCS".AsSpan(), out _),
+            "IsDirectChildPath 拒绝跨级孙路径");
+        check(!ScanIndexStore.IsDirectChildPath(@"F:\Games2\DCS".AsSpan(), @"F:\Games".AsSpan(), out _),
+            "IsDirectChildPath 拒绝目录名前缀碰撞");
+        check(!ScanIndexStore.IsDirectChildPath(@"F:\Games\..".AsSpan(), @"F:\Games".AsSpan(), out _),
+            "IsDirectChildPath 拒绝父目录跳转");
+
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        check(FileAnalyzer.IsCleanableCachePath(Path.Combine(localAppData, "NVIDIA", "DXCache", "shader.nvph")),
+            "IsCleanableCachePath 命中已知 NVIDIA DXCache 缓存");
+        check(!FileAnalyzer.IsCleanableCachePath(Path.Combine(sandbox, "personal", "notes.txt")),
+            "IsCleanableCachePath 排除普通个人文件");
+
+        var compDir = Directory.CreateDirectory(Path.Combine(sandbox, "lazy-comp")).FullName;
+        var compSub = Directory.CreateDirectory(Path.Combine(compDir, "sub")).FullName;
+        var modelFile = Path.Combine(compSub, "a.gguf");
+        var txtFile = Path.Combine(compDir, "b.txt");
+        File.WriteAllBytes(modelFile, new byte[8000]);
+        File.WriteAllBytes(txtFile, new byte[2000]);
+        var compScan = TreeScanner.Scan(compDir, CancellationToken.None);
+        var compStore = new ScanIndexStore(Path.Combine(sandbox, "lazy-comp.sqlite3"));
+        compStore.Save(compScan, null);
+        var compLoaded = compStore.Load(compDir, includeNative: false)!;
+        check(compLoaded.Result.Root.Bytes == compScan.Root.Bytes &&
+              compLoaded.Result.Root.FileCount == compScan.Root.FileCount &&
+              compLoaded.Result.Root.AllocatedBytes == compScan.Root.AllocatedBytes,
+            "AggregateFromCache 与 TreeScanner.Aggregate 汇总字节/文件数/分配空间完全一致");
+        check(compLoaded.Result.Root.Purpose.Contains("AI 模型") && compLoaded.Result.Root.Assessment.Evidence.Contains("80%"),
+            "懒加载 Composition 在首次访问时正确计算目录构成");
+        var loadedModelNode = compLoaded.Result.Root.Descendants().Single(n => n.Name == "a.gguf");
+        File.Delete(modelFile);
+        check(compLoaded.Result.Root.RemoveChildAndRecalculate(loadedModelNode), "删除子文件后触发链式重算");
+        check(compLoaded.Result.Root.Bytes == 2000 && !compLoaded.Result.Root.Purpose.Contains("AI 模型"),
+            "删除子文件后懒加载 Composition 正确失效并重算");
+
+        // 第二阶段：.preview 轻量 3 层预览快照测试
+        var previewDb = Path.Combine(sandbox, "preview-test.sqlite3");
+        var previewFile = previewDb + ".preview";
+        var previewStore = new ScanIndexStore(previewDb);
+        previewStore.Save(compScan, null);
+        check(File.Exists(previewFile), "Save 后自动生成 .preview 轻量快照文件");
+        var previewLoaded = previewStore.LoadPreview(compDir);
+        check(previewLoaded != null && previewLoaded.Result.IsPreview &&
+              previewLoaded.Result.Root.Bytes == compScan.Root.Bytes &&
+              previewLoaded.Result.Root.FileCount == compScan.Root.FileCount &&
+              previewLoaded.Result.Root.Children.Count == compScan.Root.Children.Count,
+            "LoadPreview 返回 IsPreview=true 且精确保留总大小、文件数与顶层结构");
+        var previewSub = previewLoaded!.Result.Root.Children.Single(n => n.Name == "sub");
+        check(previewSub.Purpose.Contains("AI 模型"),
+            "LoadPreview 无损还原第 1 层目录 Composition 说明");
+
+        var previewService = new DiskScanService(previewStore);
+        var fromService = previewService.TryLoadPreview(compDir);
+        check(fromService != null && fromService.IsPreview, "DiskScanService.TryLoadPreview 冷态返回预览结果");
+        var fullFromService = previewService.TryLoadCached(compDir, token: CancellationToken.None);
+        check(fullFromService != null && !fullFromService.IsPreview, "TryLoadCached 加载完整树后 IsPreview=false");
+        var cachedDirect = previewService.TryLoadPreview(compDir);
+        check(cachedDirect != null && !cachedDirect.IsPreview, "同卷完整树已在内存时 TryLoadPreview 直接返回完整结果");
+
+        // 模拟底层 sqlite3 被修改，验证预览快照严格失效
+        File.SetLastWriteTimeUtc(previewDb, File.GetLastWriteTimeUtc(previewDb).AddSeconds(5));
+        check(previewStore.LoadPreview(compDir) == null, "底层 .sqlite3 时间戳变化时拒绝过期 .preview");
+        // 清理测试
+        check(ScanIndexStore.ClearIndex(previewDb) && !File.Exists(previewFile), "ClearIndex 自动清理对应 .preview 副文件");
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]

@@ -56,6 +56,12 @@ public partial class MainWindow
     private async Task CleanSelectedAsync()
     {
         if (busy || selectedDiskNode == null || !selectedCanClean) return;
+        if (diskResult?.IsPreview == true)
+        {
+            var targetPath = selectedDiskNode.Path;
+            if (!await EnsureFullDiskResultAsync() || diskResult == null) return;
+            selectedDiskNode = FindNodeByPath(diskResult.Root, targetPath) ?? selectedDiskNode;
+        }
         var node = selectedDiskNode;
         var scannedRoot = diskResult?.Root.Path;
         CleanupResult? result = null;
@@ -104,6 +110,12 @@ public partial class MainWindow
     private async void OnSelectedRecycle(object sender, RoutedEventArgs e)
     {
         if (busy || selectedDiskNode == null || !selectedCanRecycle) return;
+        if (diskResult?.IsPreview == true)
+        {
+            var targetPath = selectedDiskNode.Path;
+            if (!await EnsureFullDiskResultAsync() || diskResult == null) return;
+            selectedDiskNode = FindNodeByPath(diskResult.Root, targetPath) ?? selectedDiskNode;
+        }
         var node = selectedDiskNode;
         var scannedRoot = diskResult?.Root.Path;
         var check = SafetyGuard.CanRecycle(node.Path);
@@ -156,6 +168,12 @@ public partial class MainWindow
     private async void OnSelectedMigrate(object sender, RoutedEventArgs e)
     {
         if (busy || selectedDiskNode == null || !selectedCanMigrate) return;
+        if (diskResult?.IsPreview == true)
+        {
+            var selectedPath = selectedDiskNode.Path;
+            if (!await EnsureFullDiskResultAsync() || diskResult == null) return;
+            selectedDiskNode = FindNodeByPath(diskResult.Root, selectedPath) ?? selectedDiskNode;
+        }
         var node = selectedDiskNode;
         var scannedRoot = diskResult?.Root.Path;
         var defaultLinksDir = Path.Combine(GetCurrentGuardRoot(), "links");

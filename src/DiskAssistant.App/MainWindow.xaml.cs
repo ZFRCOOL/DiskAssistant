@@ -4,6 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using DiskAssistant.Core;
 
 namespace DiskAssistant.App;
@@ -16,6 +17,7 @@ public partial class MainWindow : Window
     private IReadOnlyList<InstalledApp> apps = [];
     private CancellationTokenSource cancellation = new();
     private bool busy;
+    private bool syncingThemeToggle;
 
     public MainWindow()
     {
@@ -23,16 +25,25 @@ public partial class MainWindow : Window
         var assembly = Assembly.GetExecutingAssembly();
         var rawVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
             ?? assembly.GetName().Version?.ToString(3)
-            ?? "0.6.0";
+            ?? "1.0.0";
         var cleanVersion = rawVersion.Split('+')[0];
         AppVersionText.Text = $"v{cleanVersion}";
+
         DiskMap.ContextMenu = DiskNodeContextMenu;
         DiskMap.NodeSelected += OnMapNodeSelected;
         DiskMap.NodeOpened += OnMapNodeOpened;
-        DiskMap.SmallItemsSelected += () =>
-        {
-            if (mapMode) SwitchMapMode(false);
-        };
+        DiskMap.SmallItemsSelected += OnMapSmallItemsSelected;
+
+        SunburstMap.ContextMenu = DiskNodeContextMenu;
+        SunburstMap.NodeSelected += OnMapNodeSelected;
+        SunburstMap.NodeOpened += OnMapNodeOpened;
+        SunburstMap.CenterUpClicked += () => OnDiskUp(this, new RoutedEventArgs());
+        SunburstMap.SmallItemsSelected += OnMapSmallItemsSelected;
+
+        SyncThemeToggleState();
+        ThemeManager.ThemeChanged += OnAppThemeChanged;
+        Closed += (_, _) => ThemeManager.ThemeChanged -= OnAppThemeChanged;
+
         var available = SystemParameters.WorkArea;
         MinWidth = Math.Min(MinWidth, available.Width);
         MinHeight = Math.Min(MinHeight, available.Height);
@@ -40,9 +51,54 @@ public partial class MainWindow : Window
         Height = Math.Min(Height, available.Height);
     }
 
+    private void SyncThemeToggleState()
+    {
+        syncingThemeToggle = true;
+        try
+        {
+            if (ThemeDarkButton != null) ThemeDarkButton.IsChecked = ThemeManager.IsDark;
+            if (ThemeLightButton != null) ThemeLightButton.IsChecked = !ThemeManager.IsDark;
+        }
+        finally
+        {
+            syncingThemeToggle = false;
+        }
+    }
+
+    private void OnThemeSelectionChanged(object sender, RoutedEventArgs e)
+    {
+        if (syncingThemeToggle || !IsLoaded) return;
+        var wantDark = ThemeDarkButton?.IsChecked == true;
+        ThemeManager.ApplyTheme(wantDark ? ThemeManager.DarkThemeName : ThemeManager.LightThemeName, persist: true);
+    }
+
+    private void OnAppThemeChanged(bool _)
+    {
+        SyncThemeToggleState();
+        foreach (var card in driveCards)
+            card.RefreshThemeBrushes();
+        UpdateSelectedVerdictBadge(currentSelectedBadgeKind);
+        UpdateMapToggleStyles();
+        UpdateGuardDriveFlowHeader();
+        UpdateDiskWaterline();
+    }
+
+    private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (MainWorkspaceGrid == null) return;
+        var compact = ActualWidth < 1060 || ActualHeight < 700;
+        MainWorkspaceGrid.Margin = compact ? new Thickness(12, 0, 12, 8) : new Thickness(20, 0, 20, 12);
+        if (DiskHeroCard != null)
+            DiskHeroCard.Padding = compact ? new Thickness(11, 9, 11, 9) : new Thickness(14, 11, 14, 11);
+        if (DiskDetailCard != null)
+            DiskDetailCard.Padding = compact ? new Thickness(11, 9, 11, 9) : new Thickness(14, 12, 14, 12);
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (Environment.GetCommandLineArgs().Contains("--smoke-min")) { Width = MinWidth; Height = MinHeight; }
+        SyncThemeToggleState();
+        UpdateMapToggleStyles();
         InitializeDrives();
         var arguments = Environment.GetCommandLineArgs();
         var tabArg = Array.IndexOf(arguments, "--tab");
@@ -52,6 +108,7 @@ public partial class MainWindow : Window
         HeroLabel.Text = "可安全清理缓存";
         Total.Text = "点击开始检查";
         Total.FontSize = 34;
+        UpdateCleanRingGauge(0, false, "待检");
         await RefreshAppsAsync();
         RefreshPendingResidues();
         InitializeGuardPage();
@@ -98,7 +155,7 @@ public partial class MainWindow : Window
                 File.WriteAllText(Path.Combine(output, "cleanup-result.txt"), fixturePlan.Files > 0 ? "UI actual model deletion and rescan passed; personal data preserved." : "UI blocked cleanup while model-related processes running; target and personal data preserved. Deletion scenario skipped.");
             }
 
-            // Capture all 3 tabs
+            // Capture all 4 tabs (Light theme)
             for (var index = 0; index < MainTabs.Items.Count; index++)
             {
                 MainTabs.SelectedIndex = index;
@@ -116,17 +173,34 @@ public partial class MainWindow : Window
             SubModeExplorerButton.IsChecked = true;
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
+            // Capture Dark theme preview on Tab 0 (never writes user settings.json in --smoke)
+            ThemeDarkButton.IsChecked = true;
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            UpdateLayout();
+            SavePreview((FrameworkElement)Content, Path.Combine(output, "screen-0-dark.png"));
+            ThemeLightButton.IsChecked = true;
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            UpdateLayout();
+
             if (diskResult != null)
             {
                 var root = diskResult.Root;
                 if (DiskMap.RepresentedBytes != root.Bytes) throw new InvalidOperationException("矩形图统计检查失败");
+                if (SunburstMap.RepresentedBytes != root.Bytes) throw new InvalidOperationException("旭日图统计检查失败");
+                if (SunburstMap.Visibility != Visibility.Visible) throw new InvalidOperationException("旭日图默认显示检查失败");
                 SwitchMapMode(true);
-                if (DiskMap.Visibility != Visibility.Visible) throw new InvalidOperationException("矩形图显示检查失败");
+                if (DiskMap.Visibility != Visibility.Visible || LargeFilesGrid.Visibility != Visibility.Visible)
+                    throw new InvalidOperationException("矩形图显示检查失败");
                 SwitchMapMode(false);
-                if (LargeFilesGrid.Visibility != Visibility.Visible) throw new InvalidOperationException("列表显示检查失败");
+                if (SunburstMap.Visibility != Visibility.Visible || LargeFilesGrid.Visibility != Visibility.Visible)
+                    throw new InvalidOperationException("旭日图与列表同屏检查失败");
 
                 await SearchDiskAsync(true);
                 if (LargeFilesGrid.Items.Count != root.FileCount) throw new InvalidOperationException("全部文件视图检查失败");
+                if (!ToggleMapButton.IsEnabled) throw new InvalidOperationException("扁平筛选态图表切换检查失败");
+                SwitchMapMode(true);
+                if (DiskMap.Visibility != Visibility.Visible) throw new InvalidOperationException("扁平筛选态矩形图显示检查失败");
+                SwitchMapMode(false);
                 BrowseDirectory(root);
 
                 var folder = root.Children.FirstOrDefault(n => n.IsDirectory);
@@ -144,10 +218,14 @@ public partial class MainWindow : Window
                     if (currentDirectory != root) throw new InvalidOperationException("返回上级检查失败");
                 }
 
-                // Exercise quick category filter pills
+                // Exercise quick category filter tabs
                 FilterVideosButton.IsChecked = true;
+                while (busy || diskFiltering)
+                    await Task.Delay(30);
                 await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 FilterFoldersButton.IsChecked = true;
+                while (busy || diskFiltering)
+                    await Task.Delay(30);
                 await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
                 var target = root.Descendants().FirstOrDefault(n => !n.IsDirectory);
@@ -213,7 +291,7 @@ public partial class MainWindow : Window
             if (WindowState != WindowState.Minimized) throw new InvalidOperationException("最小化按钮检查失败");
             SystemCommands.RestoreWindow(this);
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            File.WriteAllText(Path.Combine(output, "smoke.txt"), $"Window loaded. Cache groups={candidates.Count}. Installed apps={apps.Count}. Tabs={MainTabs.Items.Count}. DiskFiles={diskResult?.Root.FileCount}. DiskBytes={diskResult?.Root.Bytes}. Navigation/search/selection/dialog-cancel/window-controls/disk-browsing passed. Size={ActualWidth}x{ActualHeight}.");
+            File.WriteAllText(Path.Combine(output, "smoke.txt"), $"Window loaded. Cache groups={candidates.Count}. Installed apps={apps.Count}. Tabs={MainTabs.Items.Count}. DiskFiles={diskResult?.Root.FileCount}. DiskBytes={diskResult?.Root.Bytes}. Navigation/search/selection/dialog-cancel/window-controls/disk-browsing/sunburst/theme passed. Size={ActualWidth}x{ActualHeight}.");
             CloseWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
     }
@@ -221,12 +299,14 @@ public partial class MainWindow : Window
     private static void SavePreview(FrameworkElement content, string path)
     {
         content.UpdateLayout();
-        var image = new System.Windows.Media.Imaging.RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        var width = Math.Max(1, (int)content.ActualWidth);
+        var height = Math.Max(1, (int)content.ActualHeight);
+        var image = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
         var visual = new System.Windows.Media.DrawingVisual();
         using (var drawing = visual.RenderOpen())
         {
-            var bounds = new Rect(0, 0, content.ActualWidth, content.ActualHeight);
-            drawing.DrawRectangle(System.Windows.Media.Brushes.White, null, bounds);
+            var bounds = new Rect(0, 0, width, height);
+            drawing.DrawRectangle(ThemeManager.GetBrush("WindowBgBrush"), null, bounds);
             drawing.DrawRectangle(new System.Windows.Media.VisualBrush(content), null, bounds);
         }
         image.Render(visual);
@@ -234,6 +314,14 @@ public partial class MainWindow : Window
         encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
         using var stream = File.Create(path);
         encoder.Save(stream);
+    }
+
+    private void UpdateCleanRingGauge(double progress, bool isScanning, string centerText)
+    {
+        if (CleanRingGauge == null) return;
+        CleanRingGauge.Progress = progress;
+        CleanRingGauge.IsScanning = isScanning;
+        CleanRingGauge.CenterText = centerText;
     }
 
     private void SetBusy(bool value, string message)
@@ -245,6 +333,7 @@ public partial class MainWindow : Window
         PickFolderButton.IsEnabled = !value;
         LargeFilesGrid.IsEnabled = !value || refreshingDisk;
         DiskMap.IsEnabled = !value || refreshingDisk;
+        if (SunburstMap != null) SunburstMap.IsEnabled = !value || refreshingDisk;
         if (FilterFoldersButton != null)
         {
             FilterFoldersButton.IsEnabled = !value;
@@ -253,7 +342,8 @@ public partial class MainWindow : Window
             FilterModelsButton.IsEnabled = !value;
             FilterRecentButton.IsEnabled = !value;
             FilterDuplicatesButton.IsEnabled = !value;
-            ToggleMapButton.IsEnabled = !value && currentFilter == DiskFilterKind.Folders;
+            ToggleMapButton.IsEnabled = !value;
+            if (ChartSunburstButton != null) ChartSunburstButton.IsEnabled = !value;
         }
         SelectedCleanupButton.IsEnabled = !value && selectedCanClean;
         SelectedRecycleButton.IsEnabled = !value && selectedCanRecycle;
@@ -281,6 +371,8 @@ public partial class MainWindow : Window
         if (UnifiedRestoreButton != null) UpdateUnifiedRestoreButtonState();
         Footer.Text = message;
         HeaderStatus.Text = value ? "正在处理" : "就绪";
+        if (HeaderStatusDot != null)
+            HeaderStatusDot.Fill = ThemeManager.GetBrush(value ? "AccentPrimaryBrush" : "SafeFocalBrush");
         StopScanButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
         StopDiskButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -293,6 +385,7 @@ public partial class MainWindow : Window
         HeroLabel.Text = "正在检查缓存";
         Total.FontSize = 32;
         Total.Text = "正在检查…";
+        UpdateCleanRingGauge(0, true, "检查中");
         try
         {
             candidates = await Task.Run(() => CacheService.Discover().Select(r => cache.Scan(r, cancellation.Token)).ToArray());
@@ -302,8 +395,8 @@ public partial class MainWindow : Window
             ScanStatus.Text = "已核查浏览器、显卡缓存、安装包缓存、剪映与录屏软件内核缓存及过期临时文件。";
             Details.Text = "文件预览（最多显示 2000 项）\n" + string.Join(Environment.NewLine, candidates.SelectMany(c => c.Files).Take(2000).Select(f => $"{Format.Bytes(f.Size)}   {f.Path}"));
         }
-        catch (OperationCanceledException) { Total.Text = "检查已停止"; candidates = []; SetCacheSummaries([]); }
-        catch (Exception ex) { Total.Text = "检查未完成"; ShowError(ex); }
+        catch (OperationCanceledException) { Total.Text = "检查已停止"; candidates = []; SetCacheSummaries([]); UpdateCleanRingGauge(0, false, "已停止"); }
+        catch (Exception ex) { Total.Text = "检查未完成"; UpdateCleanRingGauge(0, false, "异常"); ShowError(ex); }
         finally { SetBusy(false, "检查结束"); }
     }
 
@@ -321,10 +414,14 @@ public partial class MainWindow : Window
     {
         if (cacheSummaries.Count == 0) return;
         var selected = cacheSummaries.Where(s => s.IsSelected).ToArray();
-        Total.FontSize = 36;
-        Total.Text = Format.Bytes(selected.Sum(s => s.Bytes));
+        var totalBytes = cacheSummaries.Sum(s => s.Bytes);
+        var selectedBytes = selected.Sum(s => s.Bytes);
+        Total.FontSize = 34;
+        Total.Text = Format.Bytes(selectedBytes);
         GroupCount.Text = $"已选 {selected.Length}/{cacheSummaries.Count} 项";
-        CleanButton.IsEnabled = !busy && selected.Any(s => s.Bytes > 0);
+        CleanButton.IsEnabled = !busy && selectedBytes > 0;
+        var ratio = totalBytes > 0 ? Math.Clamp(selectedBytes / (double)totalBytes, 0d, 1d) : 0d;
+        UpdateCleanRingGauge(ratio, false, totalBytes > 0 ? $"{ratio * 100:F0}%" : "0%");
     }
 
     private async void OnScan(object sender, RoutedEventArgs e) => await ScanAsync();
@@ -344,21 +441,23 @@ public partial class MainWindow : Window
         if (!ActionDialog.Confirm(this, "清理选中缓存", $"即将清理已勾选的 {selectedSummaries.Length} 项缓存，共可释放 {Format.Bytes(selectedCandidates.Sum(c => c.Bytes))}。\n\n{summary}", "开始清理")) return;
         cancellation.Dispose(); cancellation = new();
         SetBusy(true, "正在清理缓存…");
+        UpdateCleanRingGauge(0, true, "清理中");
         try
         {
             OperationLog.Write("cleanup-start", new { roots = selectedCandidates.Select(c => c.Rule.Root).ToArray() });
             var result = await Task.Run(() => cache.Clean(selectedCandidates, cancellation.Token));
             Total.Text = result.Skipped == 0 && !cancellation.IsCancellationRequested ? "清理完成" : "已完成部分清理";
-            Total.FontSize = 32;
+            Total.FontSize = 30;
             HeroLabel.Text = "本次清理结果";
             ScanStatus.Text = $"已清理 {result.Deleted} 个文件，释放 {Format.Bytes(result.Bytes)}，跳过 {result.Skipped} 项。";
             Details.Text = string.Join(Environment.NewLine, result.Errors);
             candidates = []; SetCacheSummaries([]);
             GroupCount.Text = "可重新检查";
+            UpdateCleanRingGauge(1.0, false, "已净");
             RefreshDrive();
             if (!OperationLog.TryWrite("cleanup-result", result)) ScanStatus.Text += " 操作记录写入失败，请检查可用空间。";
         }
-        catch (Exception ex) { ShowError(ex); }
+        catch (Exception ex) { UpdateCleanRingGauge(0, false, "失败"); ShowError(ex); }
         finally { SetBusy(false, "清理结束"); }
     }
 
@@ -376,9 +475,9 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (refreshingDisk) { cancellation.Cancel(); inspectionCancellation?.Cancel(); folderSizeCancellation?.Cancel(); return; }
+        if (refreshingDisk || switchingDrive) { driveSwitchCts?.Cancel(); cancellation.Cancel(); inspectionCancellation?.Cancel(); folderSizeCancellation?.Cancel(); return; }
         if (busy) { e.Cancel = true; ActionDialog.Info(this, "任务进行中", "请先停止当前检查或完成卸载向导，再关闭窗口。"); }
-        else { inspectionCancellation?.Cancel(); folderSizeCancellation?.Cancel(); }
+        else { driveSwitchCts?.Cancel(); inspectionCancellation?.Cancel(); folderSizeCancellation?.Cancel(); }
     }
 
     private void OnCloseWindow(object sender, RoutedEventArgs e) => Close();
@@ -411,7 +510,7 @@ public partial class MainWindow : Window
         if (index < 0 || index >= navigation.Length) return;
         navigation[index].IsChecked = true;
         PageTitle.Text = ((TabItem)MainTabs.SelectedItem).Header.ToString();
-        if (index == 1) EnsureGuardAutoDiscoveryStarted();
+        if (index == 1) { EnsureGuardAutoDiscoveryStarted(); UpdateGuardDriveFlowHeader(); }
         if (index == 2) UpdateElevateButtonVisibility();
         if (index == 3) { RefreshUnifiedBackups(); RefreshIndexStatus(); }
     }
@@ -426,10 +525,14 @@ public partial class MainWindow : Window
             if (target != null)
             {
                 await UpdateDriveCardAsync(target);
+                UpdateDiskWaterline();
+                UpdateGuardDriveFlowHeader();
                 return;
             }
         }
         foreach (var card in driveCards)
             _ = UpdateDriveCardAsync(card);
+        UpdateDiskWaterline();
+        UpdateGuardDriveFlowHeader();
     }
 }

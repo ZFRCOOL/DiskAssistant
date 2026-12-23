@@ -27,6 +27,25 @@ public sealed class DiskScanService(ScanIndexStore store)
         return currentResult;
     }
 
+    public TreeScanResult? RestorePreview(IReadOnlyList<InstalledApp>? applications = null)
+    {
+        var loaded = store.LoadPreview(applications: applications);
+        return loaded?.Result;
+    }
+
+    public TreeScanResult? TryLoadPreview(string root, IReadOnlyList<InstalledApp>? applications = null)
+    {
+        var driveRoot = Path.GetPathRoot(Path.GetFullPath(root));
+        var currentIdentity = driveRoot != null ? DirectoryEntries.VolumeIdentity(driveRoot) : null;
+        if (currentResult != null &&
+            ScanIndexStore.SameRoot(currentResult.Root.Path, root) &&
+            (currentIdentity == null || currentVolumeIdentity == currentIdentity))
+        {
+            return currentResult;
+        }
+        return store.LoadPreview(root, applications)?.Result;
+    }
+
     public TreeScanResult? TryLoadCached(string root, IReadOnlyList<InstalledApp>? applications = null, CancellationToken token = default)
     {
         var driveRoot = Path.GetPathRoot(Path.GetFullPath(root));

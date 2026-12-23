@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.IO;
+using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
+using DiskAssistant.Core;
 
 namespace DiskAssistant.App;
 
@@ -11,20 +14,15 @@ public sealed class InitialConverter : IValueConverter
         var name = value?.ToString()?.Trim();
         return string.IsNullOrEmpty(name) ? "·" : StringInfo.GetNextTextElement(name).ToUpperInvariant();
     }
+
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
 }
 
 public sealed class IconBrushConverter : IValueConverter
 {
-    private static readonly string[] Colors = ["#E8F0FA", "#EAEAF6", "#E4F0E8", "#F6ECDF", "#F4E7E9"];
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        var name = value?.ToString() ?? "";
-        var sum = name.Aggregate(0, (total, character) => (total + character) % Colors.Length);
-        var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(Colors[sum])!;
-        brush.Freeze();
-        return brush;
-    }
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        ThemeManager.GetBrush("SubtleFillBrush");
+
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
 }
 
@@ -33,21 +31,106 @@ public sealed class BadgeBrushConverter : IValueConverter
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
         var kind = value?.ToString() ?? "info";
-        var isForeground = string.Equals(parameter?.ToString(), "fg", StringComparison.OrdinalIgnoreCase);
-        var hex = (kind, isForeground) switch
+        var mode = parameter?.ToString()?.ToLowerInvariant() ?? "fg";
+
+        var isVerdict = mode.StartsWith("verdict-", StringComparison.Ordinal);
+        var slot = isVerdict ? mode["verdict-".Length..] : mode;
+
+        var key = (kind, slot) switch
         {
-            ("safe", true) => "#1F6E58",
-            ("safe", false) => "#E5F3EB",
-            ("warn", true) => "#9C5B10",
-            ("warn", false) => "#FFF3DC",
-            ("danger", true) => "#A5342B",
-            ("danger", false) => "#FDEAEA",
-            (_, true) => "#5E6D64",
-            _ => "#EEF2EE"
+            ("safe", "bg") => "SafeSoftBgBrush",
+            ("safe", "border") => "SafeBorderBrush",
+            ("safe", _) => "SafeTextBrush",
+
+            ("danger", "bg") => "DangerSoftBgBrush",
+            ("danger", "border") => "DangerBorderBrush",
+            ("danger", _) => "DangerTextBrush",
+
+            ("attention", "bg") => "WarnSoftBgBrush",
+            ("attention", "border") => "WarnBorderBrush",
+            ("attention", _) => "WarnTextBrush",
+
+            (_, "bg") when isVerdict => "SubtleFillBrush",
+            (_, "border") when isVerdict => "CardBorderBrush",
+            (_, "fg") when isVerdict => "InkSecondaryBrush",
+
+            // V2.1 降噪规则：常规 warn/info 列表行不渲染实心底块与描边，仅素雅灰字
+            (_, "bg") => "",
+            (_, "border") => "",
+            _ => "InkMutedBrush"
         };
-        var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
-        brush.Freeze();
-        return brush;
+
+        return key.Length == 0 ? Brushes.Transparent : ThemeManager.GetBrush(key);
     }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
+public sealed class NodeGlyphConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is not ScanNode node) return "\uE8A5";
+        if (node.LinkTarget != null) return "\uE71B";
+        if (node.IsDirectory) return "\uE8B7";
+
+        var ext = Path.GetExtension(node.Name).ToLowerInvariant();
+        return ext switch
+        {
+            ".mp4" or ".mkv" or ".mov" or ".avi" or ".flv" or ".ts" or ".webm" or ".wmv" or ".m4v" or ".rec" or ".braw" => "\uE8B2",
+            ".exe" or ".msi" or ".msix" or ".appx" or ".zip" or ".rar" or ".7z" or ".iso" or ".tar" or ".gz" or ".vsix" or ".cab" => "\uE7B8",
+            ".gguf" or ".safetensors" or ".ckpt" or ".pt" or ".pth" or ".onnx" => "\uE950",
+            _ => "\uE8A5"
+        };
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
+public sealed class RelativePercentConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (values.Length < 2) return 0d;
+
+        double current = values[0] switch
+        {
+            long l => l,
+            int i => i,
+            double d => d,
+            _ => 0d
+        };
+
+        double max = values[1] switch
+        {
+            long l => l,
+            int i => i,
+            double d => d,
+            _ => 0d
+        };
+
+        if (current <= 0 || max <= 0) return 0d;
+        return Math.Clamp(current * 100d / max, 1.5d, 100d);
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+public sealed class IsGrowthSurgeConverter : IValueConverter
+{
+    private const long SurgeThreshold = 50L * 1024 * 1024;
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is long bytes && bytes >= SurgeThreshold;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
+public sealed class NullOrEmptyToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        string.IsNullOrWhiteSpace(value?.ToString()) ? Visibility.Collapsed : Visibility.Visible;
+
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
 }

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace DiskAssistant.Core;
 
-public record DiskAssistantSettings(string? GuardRoot = null, string? CustomIndexDirectory = null);
+public record DiskAssistantSettings(string? GuardRoot = null, string? CustomIndexDirectory = null, string? Theme = "Light");
 
 public static class AppSettings
 {

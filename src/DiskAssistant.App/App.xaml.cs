@@ -15,6 +15,7 @@ public partial class App : Application
             return;
         }
 
+        ThemeManager.Initialize();
         base.OnStartup(e);
     }
 }

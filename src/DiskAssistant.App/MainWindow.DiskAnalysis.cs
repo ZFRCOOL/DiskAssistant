@@ -17,6 +17,11 @@ public partial class MainWindow
             ? Path.Combine(Environment.CurrentDirectory, ".test-data", "ui-smoke-index")
             : AppSettings.ResolveIndexDirectory()));
     private bool refreshingDisk;
+    private bool switchingDrive;
+    private int driveSwitchGeneration;
+    private CancellationTokenSource? driveSwitchCts;
+    private Task<TreeScanResult?>? driveHydrationTask;
+    private int driveHydrationGeneration;
     private ScanNode? currentDirectory;
     private bool diskFiltering;
     private DiskFilterKind currentFilter = DiskFilterKind.Folders;
@@ -31,41 +36,64 @@ public partial class MainWindow
     private ScanNode? contextMenuDiskNode;
     private ResolvedDiskLocation? contextMenuLocation;
     private bool suppressNextDiskContextMenu;
+    private bool syncingSelection;
+    private string currentSelectedBadgeKind = "info";
+    private IReadOnlySet<ScanNode>? currentSafeHighlights;
+    private readonly Lazy<IReadOnlyList<string>> knownCacheRoots = new(() =>
+        CacheService.Discover()
+            .Select(r => Path.TrimEndingDirectorySeparator(Path.GetFullPath(r.Root)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray());
 
     private sealed class DriveCardItem(string root) : INotifyPropertyChanged
     {
         public string Root { get; } = root;
         public string TitleText { get; private set; } = root.TrimEnd('\\');
         public double UsedPercent { get; private set; }
+        public double UsedRatio => Math.Clamp(UsedPercent / 100d, 0d, 1d);
+        public int WarningLevel => UsedPercent >= 90 ? 2 : UsedPercent >= 80 ? 1 : 0;
+        public long TotalBytes { get; private set; }
+        public long UsedBytes { get; private set; }
+        public long FreeBytes { get; private set; }
         public string FreeShortText { get; private set; } = "读取中";
         public string SubText { get; private set; } = "准备就绪";
         public bool IsSelected { get; private set; }
-        public Brush CardBackground { get; private set; } = Brushes.White;
-        public Brush CardBorderBrush { get; private set; } = CreateBrush("#E3E9E3");
+        public Brush CardBackground { get; private set; } = ThemeManager.GetBrush("CardBgBrush");
+        public Brush CardBorderBrush { get; private set; } = ThemeManager.GetBrush("CardBorderBrush");
         public Thickness CardBorderThickness { get; private set; } = new(1);
-        public Brush BarBrush { get; private set; } = CreateBrush("#2C886A");
-        public Brush FreeTextBrush { get; private set; } = CreateBrush("#2C886A");
+        public Brush FreeTextBrush { get; private set; } = ThemeManager.GetBrush("InkMutedBrush");
 
         public event PropertyChangedEventHandler? PropertyChanged;
 
-        public void UpdateMetrics(string title, double usedPct, string freeText, string subText)
+        public void UpdateMetrics(string title, double usedPct, string freeText, string subText, long totalBytes, long freeBytes)
         {
             TitleText = title;
             UsedPercent = usedPct;
+            TotalBytes = totalBytes;
+            FreeBytes = freeBytes;
+            UsedBytes = Math.Max(0, totalBytes - freeBytes);
             FreeShortText = freeText;
             SubText = subText;
-            var colorHex = usedPct >= 90 ? "#C24136" : usedPct >= 80 ? "#C77818" : "#2C886A";
-            BarBrush = CreateBrush(colorHex);
-            FreeTextBrush = CreateBrush(colorHex);
-            NotifyAll();
+            RefreshThemeBrushes();
         }
 
         public void SetSelected(bool selected)
         {
             IsSelected = selected;
-            CardBackground = selected ? CreateBrush("#F1F8F4") : Brushes.White;
-            CardBorderBrush = selected ? CreateBrush("#25816B") : CreateBrush("#E3E9E3");
-            CardBorderThickness = selected ? new Thickness(1.5) : new Thickness(1);
+            RefreshThemeBrushes();
+        }
+
+        public void RefreshThemeBrushes()
+        {
+            CardBackground = IsSelected ? ThemeManager.GetBrush("AccentSoftBgBrush") : ThemeManager.GetBrush("CardBgBrush");
+            CardBorderBrush = IsSelected ? ThemeManager.GetBrush("AccentPrimaryBrush") : ThemeManager.GetBrush("CardBorderBrush");
+            CardBorderThickness = IsSelected ? new Thickness(1.5) : new Thickness(1);
+            FreeTextBrush = WarningLevel switch
+            {
+                2 => ThemeManager.GetBrush("DangerTextBrush"),
+                1 => ThemeManager.GetBrush("WarnTextBrush"),
+                _ => ThemeManager.GetBrush("InkMutedBrush")
+            };
             NotifyAll();
         }
 
@@ -73,21 +101,15 @@ public partial class MainWindow
         {
             PropertyChanged?.Invoke(this, new(nameof(TitleText)));
             PropertyChanged?.Invoke(this, new(nameof(UsedPercent)));
+            PropertyChanged?.Invoke(this, new(nameof(UsedRatio)));
+            PropertyChanged?.Invoke(this, new(nameof(WarningLevel)));
             PropertyChanged?.Invoke(this, new(nameof(FreeShortText)));
             PropertyChanged?.Invoke(this, new(nameof(SubText)));
             PropertyChanged?.Invoke(this, new(nameof(IsSelected)));
             PropertyChanged?.Invoke(this, new(nameof(CardBackground)));
             PropertyChanged?.Invoke(this, new(nameof(CardBorderBrush)));
             PropertyChanged?.Invoke(this, new(nameof(CardBorderThickness)));
-            PropertyChanged?.Invoke(this, new(nameof(BarBrush)));
             PropertyChanged?.Invoke(this, new(nameof(FreeTextBrush)));
-        }
-
-        private static Brush CreateBrush(string hex)
-        {
-            var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
-            b.Freeze();
-            return b;
         }
     }
 
@@ -101,7 +123,14 @@ public partial class MainWindow
         driveCards = cards;
         DriveCardsControl.ItemsSource = driveCards;
         HighlightSelectedDriveCard(selectedDriveRoot);
-        foreach (var card in driveCards) _ = UpdateDriveCardAsync(card);
+        foreach (var card in driveCards) _ = UpdateAndRefreshDriveCardAsync(card);
+    }
+
+    private async Task UpdateAndRefreshDriveCardAsync(DriveCardItem card)
+    {
+        await UpdateDriveCardAsync(card);
+        UpdateDiskWaterline();
+        UpdateGuardDriveFlowHeader();
     }
 
     private void HighlightSelectedDriveCard(string root)
@@ -110,17 +139,18 @@ public partial class MainWindow
         selectedDriveRoot = driveRoot;
         foreach (var card in driveCards)
             card.SetSelected(card.Root.Equals(driveRoot, StringComparison.OrdinalIgnoreCase));
+        UpdateDiskWaterline();
     }
 
     private static async Task UpdateDriveCardAsync(DriveCardItem card)
     {
         var sysRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
-        var (title, pct, freeText, sub) = await Task.Run(() =>
+        var (title, pct, freeText, sub, totalBytes, freeBytes) = await Task.Run(() =>
         {
             try
             {
                 var drive = new DriveInfo(card.Root);
-                if (!drive.IsReady) return (card.Root.TrimEnd('\\'), 0d, "未就绪", "磁盘未就绪");
+                if (!drive.IsReady) return (card.Root.TrimEnd('\\'), 0d, "未就绪", "磁盘未就绪", 0L, 0L);
                 var total = drive.TotalSize;
                 var free = drive.AvailableFreeSpace;
                 var usedPct = total > 0 ? 100d * (total - free) / total : 0;
@@ -130,19 +160,99 @@ public partial class MainWindow
                     : string.IsNullOrWhiteSpace(drive.VolumeLabel) || drive.VolumeLabel == "新加卷"
                         ? $"{shortLetter} 盘"
                         : $"{shortLetter} {drive.VolumeLabel}";
-                return (role, usedPct, $"{usedPct:F0}%", $"剩 {Format.Bytes(free)}");
+                return (role, usedPct, $"{usedPct:F0}%", $"剩 {Format.Bytes(free)}", total, free);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                return (card.Root.TrimEnd('\\'), 0d, "不可读", "暂不可访问");
+                return (card.Root.TrimEnd('\\'), 0d, "不可读", "暂不可访问", 0L, 0L);
             }
         });
-        card.UpdateMetrics(title, pct, freeText, sub);
+        card.UpdateMetrics(title, pct, freeText, sub, totalBytes, freeBytes);
+    }
+
+    private void UpdateDiskWaterline()
+    {
+        if (DiskWaterline == null || DiskWaterlinePrefix == null || DiskReclaimableText == null) return;
+
+        var activeCard = driveCards.FirstOrDefault(c => c.Root.Equals(selectedDriveRoot, StringComparison.OrdinalIgnoreCase));
+        var totalBytes = activeCard?.TotalBytes ?? 0;
+        var usedBytes = activeCard?.UsedBytes ?? 0;
+        var usedRatio = activeCard?.UsedRatio ?? 0d;
+
+        long reclaimableBytes = 0;
+        if (currentFilter == DiskFilterKind.Duplicates && currentDuplicateGroups.Count > 0)
+        {
+            reclaimableBytes = currentDuplicateGroups.Sum(g => g.ReclaimableBytes);
+        }
+        else if (diskResult != null)
+        {
+            var roots = knownCacheRoots.Value;
+            if (roots.Count > 0)
+            {
+                // 只按已知缓存目录路径匹配，避免对全树每节点调用 Assessment 造成性能损耗
+                var scannedRootNorm = Path.TrimEndingDirectorySeparator(Path.GetFullPath(diskResult.Root.Path));
+                foreach (var cacheRoot in roots)
+                {
+                    if (!ScanCleanupService.Within(cacheRoot, scannedRootNorm)) continue;
+                    var hit = FindNodeByPath(diskResult.Root, cacheRoot);
+                    if (hit != null && hit.Bytes > 0)
+                        reclaimableBytes += hit.Bytes;
+                }
+            }
+        }
+
+        var reclaimRatio = totalBytes > 0 ? Math.Clamp(reclaimableBytes / (double)totalBytes, 0d, usedRatio) : 0d;
+        DiskWaterline.UsedRatio = usedRatio;
+        DiskWaterline.ReclaimableRatio = reclaimRatio;
+        // 顶部主水位线严格遵循克制降噪原则：常规已用保持沉稳冷灰，仅用松石翠点亮可释放段
+        DiskWaterline.WarningLevel = 0;
+
+        if (activeCard != null && totalBytes > 0)
+        {
+            DiskWaterlinePrefix.Text = $"{activeCard.Root.TrimEnd('\\')} 已用 {Format.Bytes(usedBytes)} / {Format.Bytes(totalBytes)}";
+            DiskReclaimableText.Text = reclaimableBytes > 0
+                ? $"· 可安全释放 {Format.Bytes(reclaimableBytes)}"
+                : "";
+        }
+        else
+        {
+            DiskWaterlinePrefix.Text = "等待扫描磁盘";
+            DiskReclaimableText.Text = "";
+        }
+    }
+
+    private static ScanNode? FindNodeByPath(ScanNode root, string fullPath)
+    {
+        var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fullPath));
+        var rootPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root.Path));
+        if (target.Equals(rootPath, StringComparison.OrdinalIgnoreCase)) return root;
+        if (!target.StartsWith(rootPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return null;
+
+        var rel = target[(rootPath.Length + 1)..];
+        var parts = rel.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        var cursor = root;
+        foreach (var part in parts)
+        {
+            var next = cursor.Children.FirstOrDefault(c => c.Name.Equals(part, StringComparison.OrdinalIgnoreCase));
+            if (next == null) return null;
+            cursor = next;
+        }
+        return cursor;
     }
 
     private async void OnDriveCardClick(object sender, RoutedEventArgs e)
     {
-        if (busy || sender is not Button { Tag: string root }) return;
+        if (sender is not Button { Tag: string root }) return;
+        if (busy && !switchingDrive) return;
+
+        // 重复点击当前已加载盘（完整或预览）：0 ms 瞬切回空间透视
+        if (!switchingDrive && diskResult != null && ScanIndexStore.SameRoot(diskResult.Root.Path, root))
+        {
+            HighlightSelectedDriveCard(root);
+            SubModeExplorerButton.IsChecked = true;
+            return;
+        }
+
         HighlightSelectedDriveCard(root);
         SubModeExplorerButton.IsChecked = true;
         await SwitchToDriveAsync(root);
@@ -156,16 +266,62 @@ public partial class MainWindow
 
     private async Task SwitchToDriveAsync(string root)
     {
+        driveSwitchCts?.Cancel();
+        driveSwitchCts?.Dispose();
+        var cts = driveSwitchCts = new CancellationTokenSource();
+        var token = cts.Token;
+        var gen = ++driveSwitchGeneration;
+        driveHydrationTask = null;
+
+        // 优先命中轻量 3 层预览快照（< 50 ms 秒开）或内存中的同卷完整树（0 ms）
+        var preview = await Task.Run(() => diskScanner.TryLoadPreview(root, apps));
+        if (gen != driveSwitchGeneration || token.IsCancellationRequested)
+            return;
+
+        if (preview != null)
+        {
+            switchingDrive = false;
+            diskResult = preview;
+            currentFilter = DiskFilterKind.Folders;
+            FilterFoldersButton.IsChecked = true;
+            currentDuplicateGroups = [];
+            PresentDiskResult();
+            if (!preview.IsPreview)
+            {
+                DiskStatus.Text = $"已载入 {root.TrimEnd('\\')} 上次结果（{preview.ScannedUtc.ToLocalTime():MM-dd HH:mm}），如需更新请点「扫描当前盘」。";
+                Footer.Text = "就绪";
+                return;
+            }
+
+            DiskStatus.Text = $"已秒开 {root.TrimEnd('\\')} 概览（{preview.ScannedUtc.ToLocalTime():MM-dd HH:mm}），正在后台载入完整索引…";
+            Footer.Text = "正在后台载入完整文件索引…";
+            StartBackgroundHydration(root, gen, token);
+            return;
+        }
+
+        // 未命中预览快照（首次加载老索引或该盘从未扫描）：走可取消完整读取（读完自动生成 .preview）
+        switchingDrive = true;
         ClearDiskViewState($"正在切换至 {root.TrimEnd('\\')}…");
-        await Task.Run(ReleaseUnusedMemory);
         SetBusy(true, $"正在载入 {root.TrimEnd('\\')} 缓存结果…");
         TreeScanResult? cached = null;
+        var canceled = false;
         try
         {
-            cached = await Task.Run(() => diskScanner.TryLoadCached(root, apps, CancellationToken.None));
+            cached = await Task.Run(() => diskScanner.TryLoadCached(root, apps, token), token);
         }
+        catch (OperationCanceledException) { canceled = true; }
         catch (Exception ex) { OperationLog.TryWrite("drive-cache-load-error", ex.Message); }
-        finally { SetBusy(false, "就绪"); }
+        finally
+        {
+            if (gen == driveSwitchGeneration)
+            {
+                switchingDrive = false;
+                SetBusy(false, "就绪");
+            }
+        }
+
+        if (canceled || gen != driveSwitchGeneration || token.IsCancellationRequested)
+            return;
 
         if (cached != null)
         {
@@ -183,6 +339,109 @@ public partial class MainWindow
         }
     }
 
+    private void StartBackgroundHydration(string root, int gen, CancellationToken token)
+    {
+        driveHydrationGeneration = gen;
+        driveHydrationTask = Task.Run(() =>
+        {
+            try { return diskScanner.TryLoadCached(root, apps, token); }
+            catch (OperationCanceledException) { return null; }
+            catch (Exception ex)
+            {
+                OperationLog.TryWrite("drive-hydration-error", ex.Message);
+                return null;
+            }
+        }, token);
+        _ = CompleteBackgroundHydrationAsync(root, gen, token, driveHydrationTask);
+    }
+
+    private async Task CompleteBackgroundHydrationAsync(string root, int gen, CancellationToken token, Task<TreeScanResult?> task)
+    {
+        var full = await task;
+        if (gen != driveSwitchGeneration || token.IsCancellationRequested || full == null)
+            return;
+        ApplyHydratedDiskResult(root, full);
+    }
+
+    private void ApplyHydratedDiskResult(string root, TreeScanResult full)
+    {
+        if (diskResult != null && !diskResult.IsPreview && ScanIndexStore.SameRoot(diskResult.Root.Path, full.Root.Path))
+            return;
+
+        var selectedPath = (LargeFilesGrid.SelectedItem as DiskListItem)?.Path ?? selectedDiskNode?.Path;
+        var currentDirPath = currentDirectory?.Path;
+        diskResult = full;
+
+        var mappedDir = (!string.IsNullOrEmpty(currentDirPath) ? FindNodeByPath(full.Root, currentDirPath) : null) ?? full.Root;
+        currentDirectory = mappedDir;
+
+        // 仅在仍停留在当前盘顶层浏览态时静默替换视图并保留选中项不闪烁
+        if (currentFilter == DiskFilterKind.Folders && !busy)
+        {
+            var sortedChildren = mappedDir.Children.OrderByDescending(n => n.Bytes).ToArray();
+            var items = DiskCategoryAnalyzer.ToListItems(sortedChildren);
+            syncingSelection = true;
+            try
+            {
+                LargeFilesGrid.ItemsSource = items;
+                SyncChartsWithNodes(mappedDir.Children, mappedDir.Name, mappedDir.Parent != null);
+                var matchedItem = !string.IsNullOrEmpty(selectedPath)
+                    ? items.FirstOrDefault(i => i.Path.Equals(selectedPath, StringComparison.OrdinalIgnoreCase))
+                    : null;
+                if (matchedItem != null)
+                {
+                    LargeFilesGrid.SelectedItem = matchedItem;
+                    selectedDiskNode = matchedItem.Node;
+                    DiskMap.SelectNode(matchedItem.Node);
+                    SunburstMap?.SelectNode(matchedItem.Node);
+                }
+                else
+                {
+                    selectedDiskNode = FindNodeByPath(full.Root, selectedPath ?? "") ?? mappedDir;
+                }
+            }
+            finally { syncingSelection = false; }
+        }
+
+        UpdateDiskWaterline();
+        DiskStatus.Text = $"已载入 {root.TrimEnd('\\')} 完整索引（{full.ScannedUtc.ToLocalTime():MM-dd HH:mm}）· 共 {full.Root.FileCount:N0} 个文件 · {Format.Bytes(full.Root.Bytes)}";
+        if (!busy) Footer.Text = "就绪";
+    }
+
+    private async Task<bool> EnsureFullDiskResultAsync()
+    {
+        if (diskResult == null) return false;
+        if (!diskResult.IsPreview) return true;
+
+        var root = diskResult.Root.Path;
+        var gen = driveSwitchGeneration;
+        var hydration = driveHydrationGeneration == gen ? driveHydrationTask : null;
+        if (hydration == null)
+        {
+            driveSwitchCts?.Cancel();
+            driveSwitchCts?.Dispose();
+            var cts = driveSwitchCts = new CancellationTokenSource();
+            var token = cts.Token;
+            gen = ++driveSwitchGeneration;
+            StartBackgroundHydration(root, gen, token);
+            hydration = driveHydrationTask;
+        }
+
+        var wasBusy = busy;
+        if (!wasBusy) SetBusy(true, "正在完成完整索引加载…");
+        try
+        {
+            var full = hydration != null ? await hydration : null;
+            if (gen != driveSwitchGeneration || full == null) return false;
+            ApplyHydratedDiskResult(root, full);
+            return true;
+        }
+        finally
+        {
+            if (!wasBusy) SetBusy(false, "就绪");
+        }
+    }
+
     private void ClearDiskViewState(string breadcrumb)
     {
         diskResult = null;
@@ -195,11 +454,13 @@ public partial class MainWindow
         selectedCanRecycle = false;
         selectedCanMigrate = false;
         LargeFilesGrid.ItemsSource = null;
+        currentSafeHighlights = null;
         DiskMap.SetNodes([]);
+        SunburstMap?.SetNodes([], "等待扫描", false);
         DiskBreadcrumb.Text = breadcrumb;
         DiskFilterSummary.Text = "";
-        SelectedDiskItem.Text = "请在左侧选择文件或文件夹";
-        ItemPurpose.Text = "点击任意大文件或文件夹，即可查看它的用途和能不能删。";
+        SelectedDiskItem.Text = "请在左侧或列表选择文件/文件夹";
+        ItemPurpose.Text = "点击任意扇区或列表项，查看它的用途与处理建议。";
         ItemVerdict.Text = "等待选择";
         UpdateSelectedVerdictBadge("info");
         ItemImpact.Text = "";
@@ -209,6 +470,7 @@ public partial class MainWindow
         SelectedUninstallButton.Visibility = Visibility.Collapsed;
         SelectedRecycleButton.IsEnabled = false;
         SelectedMigrateButton.IsEnabled = false;
+        UpdateDiskWaterline();
     }
 
     private async void OnDiskScan(object sender, RoutedEventArgs e)
@@ -241,6 +503,26 @@ public partial class MainWindow
     private async Task<bool> RestoreLastScanAsync()
     {
         if (busy) return false;
+        var isSmoke = Environment.GetCommandLineArgs().Contains("--smoke");
+        if (!isSmoke)
+        {
+            var preview = await Task.Run(() => diskScanner.RestorePreview(apps));
+            if (preview != null)
+            {
+                var gen = ++driveSwitchGeneration;
+                diskResult = preview;
+                HighlightSelectedDriveCard(preview.Root.Path);
+                PresentDiskResult();
+                driveSwitchCts?.Cancel();
+                driveSwitchCts?.Dispose();
+                var cts = driveSwitchCts = new CancellationTokenSource();
+                DiskStatus.Text = $"已秒开上次概览（{preview.ScannedUtc.ToLocalTime():MM-dd HH:mm}），正在后台载入完整索引…";
+                Footer.Text = "正在后台载入完整文件索引…";
+                StartBackgroundHydration(preview.Root.Path, gen, cts.Token);
+                return true;
+            }
+        }
+
         SetBusy(true, "正在读取上次扫描结果…");
         DiskStatus.Text = "正在读取上次扫描记录…";
         TreeScanResult? restored = null;
@@ -277,6 +559,7 @@ public partial class MainWindow
         var stateLabel = diskResult.Canceled ? "已暂停（部分结果）" : "体检完成";
         DiskStatus.Text = $"{stateLabel} · 共 {diskResult.Root.FileCount:N0} 个文件 · 占用 {Format.Bytes(diskResult.Root.Bytes)} · 用时 {diskResult.Elapsed.TotalSeconds:F1} 秒";
         DiskStatus.ToolTip = $"检查时间 {diskResult.ScannedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} · 扫描方式：{diskResult.Method}\n{diskResult.Note}";
+        UpdateDiskWaterline();
     }
 
     private async void OnPickFolder(object sender, RoutedEventArgs e)
@@ -308,7 +591,7 @@ public partial class MainWindow
             DiskStatus.Text = $"{(preserveResult ? "后台更新中 · " : "")}已读取 {p.Files:N0} 个文件 · {Format.Bytes(p.Bytes)}";
             if (preserveResult && !token.IsCancellationRequested && Environment.GetCommandLineArgs().Contains("--smoke-refresh-cancel"))
             {
-                if (!LargeFilesGrid.IsEnabled || !DiskMap.IsEnabled || !FastDiskScanButton.IsEnabled)
+                if (!LargeFilesGrid.IsEnabled || !DiskMap.IsEnabled || !SunburstMap.IsEnabled || !FastDiskScanButton.IsEnabled)
                     throw new InvalidOperationException("后台刷新浏览入口不可用");
                 if (diskResult?.Root.Children.FirstOrDefault(n => n.IsDirectory) is { } folder)
                     BrowseDirectory(folder);
@@ -334,19 +617,41 @@ public partial class MainWindow
         }
     }
 
+    private void SyncChartsWithNodes(IEnumerable<ScanNode> nodes, string title, bool allowGoUp, IReadOnlySet<ScanNode>? safeHighlights = null)
+    {
+        currentSafeHighlights = safeHighlights;
+        var nodeArray = nodes as ScanNode[] ?? nodes.ToArray();
+        DiskMap.SetNodes(nodeArray, safeHighlights);
+        SunburstMap?.SetNodes(nodeArray, title, allowGoUp, safeHighlights);
+    }
+
     private void BrowseDirectory(ScanNode directory)
     {
         currentDirectory = directory;
         var sortedChildren = directory.Children.OrderByDescending(n => n.Bytes).ToArray();
-        DiskMap.SetNodes(directory.Children);
+        SyncChartsWithNodes(directory.Children, directory.Name, directory.Parent != null);
         ToggleMapButton.IsEnabled = true;
+        if (ChartSunburstButton != null) ChartSunburstButton.IsEnabled = true;
         LargeFilesGrid.SelectedItem = null;
         LargeFilesGrid.ItemsSource = DiskCategoryAnalyzer.ToListItems(sortedChildren);
         DiskBreadcrumb.Text = directory.Path;
         DiskBreadcrumb.ToolTip = directory.Path;
-        DiskFilterSummary.Text = $"共 {sortedChildren.Length} 项 · 双击文件夹可进入";
+        DiskFilterSummary.Text = $"共 {sortedChildren.Length} 项 · 双击进入";
         DiskUpButton.IsEnabled = directory.Parent != null;
+
+        var firstNode = sortedChildren.FirstOrDefault(n => n.Bytes > 0);
+        if (firstNode != null)
+        {
+            syncingSelection = true;
+            try
+            {
+                DiskMap.SelectNode(firstNode);
+                SunburstMap?.SelectNode(firstNode);
+            }
+            finally { syncingSelection = false; }
+        }
         ShowAssessment(directory);
+        UpdateDiskWaterline();
     }
 
     private void RefreshActiveDiskView()
@@ -359,7 +664,6 @@ public partial class MainWindow
         }
         else if (currentFilter == DiskFilterKind.Duplicates)
         {
-            // Keep surviving duplicate groups >= 2 files
             var filteredGroups = currentDuplicateGroups
                 .Select(g => g with { Files = g.Files.Where(f => File.Exists(f.Path)).ToArray() })
                 .Where(g => g.Files.Count >= 2)
@@ -367,9 +671,12 @@ public partial class MainWindow
             currentDuplicateGroups = filteredGroups;
             var flat = DiskCategoryAnalyzer.FlattenDuplicates(filteredGroups);
             LargeFilesGrid.ItemsSource = flat;
+            var redundant = flat.Where(i => !i.IsPrimaryDuplicate).Select(i => i.Node).ToHashSet();
+            SyncChartsWithNodes(flat.Select(i => i.Node), "重复大文件", true, redundant);
             DiskFilterSummary.Text = filteredGroups.Length == 0
                 ? "未发现重复大文件"
-                : $"共 {filteredGroups.Length} 组重复文件 · 可省 {Format.Bytes(filteredGroups.Sum(g => g.ReclaimableBytes))}";
+                : $"共 {filteredGroups.Length} 组 · 可省 {Format.Bytes(filteredGroups.Sum(g => g.ReclaimableBytes))}";
+            UpdateDiskWaterline();
         }
         else
         {
@@ -377,11 +684,17 @@ public partial class MainWindow
         }
     }
 
-    private void OnDiskOpen(object sender, MouseButtonEventArgs e)
+    private async void OnDiskOpen(object sender, MouseButtonEventArgs e)
     {
         if ((busy && !refreshingDisk) || diskFiltering) return;
         if (LargeFilesGrid.SelectedItem is DiskListItem { Node: { IsDirectory: true, LinkTarget: null } node })
         {
+            var targetPath = node.Path;
+            if (diskResult?.IsPreview == true)
+            {
+                if (!await EnsureFullDiskResultAsync() || diskResult == null) return;
+                node = FindNodeByPath(diskResult.Root, targetPath) ?? diskResult.Root;
+            }
             if (currentFilter != DiskFilterKind.Folders)
             {
                 currentFilter = DiskFilterKind.Folders;
@@ -427,13 +740,12 @@ public partial class MainWindow
 
         if (kind == DiskFilterKind.Folders)
         {
-            ToggleMapButton.IsEnabled = true;
             BrowseDirectory(currentDirectory ?? diskResult.Root);
             return;
         }
 
-        if (mapMode) SwitchMapMode(false);
-        ToggleMapButton.IsEnabled = false;
+        if (diskResult.IsPreview && !await EnsureFullDiskResultAsync())
+            return;
 
         if (kind == DiskFilterKind.Duplicates)
         {
@@ -450,18 +762,20 @@ public partial class MainWindow
         var items = DiskCategoryAnalyzer.Filter(diskResult.Root, kind, CancellationToken.None);
         LargeFilesGrid.SelectedItem = null;
         LargeFilesGrid.ItemsSource = items;
-        var label = kind switch
+        var (label, shortTitle) = kind switch
         {
-            DiskFilterKind.Videos => "视频与录屏文件",
-            DiskFilterKind.Installers => "安装包与压缩包（≥20 MB）",
-            DiskFilterKind.AiModels => "AI 模型文件（≥50 MB）",
-            DiskFilterKind.RecentLarge => "近 30 天新增或修改的大文件（≥50 MB）",
-            _ => "筛选结果"
+            DiskFilterKind.Videos => ("视频与录屏文件", "视频录屏"),
+            DiskFilterKind.Installers => ("安装包与压缩包（≥20 MB）", "安装包"),
+            DiskFilterKind.AiModels => ("AI 模型文件（≥50 MB）", "AI 模型"),
+            DiskFilterKind.RecentLarge => ("近 30 天新增或修改的大文件（≥50 MB）", "近期大文件"),
+            _ => ("筛选结果", "筛选结果")
         };
+        SyncChartsWithNodes(items.Select(i => i.Node), shortTitle, true);
         DiskBreadcrumb.Text = $"{diskResult.Root.Path} · {label}";
-        DiskFilterSummary.Text = $"找到 {items.Count} 项 · 合计 {Format.Bytes(items.Sum(i => i.Bytes))}";
+        DiskFilterSummary.Text = $"找到 {items.Count} 项 · {Format.Bytes(items.Sum(i => i.Bytes))}";
         DiskUpButton.IsEnabled = true;
         if (items.Count > 0) LargeFilesGrid.SelectedIndex = 0;
+        UpdateDiskWaterline();
     }
 
     private async Task ApplyNonDuplicateFilterAsync(DiskFilterKind kind)
@@ -477,18 +791,20 @@ public partial class MainWindow
             var items = await Task.Run(() => DiskCategoryAnalyzer.Filter(root, kind, token), token);
             LargeFilesGrid.SelectedItem = null;
             LargeFilesGrid.ItemsSource = items;
-            var label = kind switch
+            var (label, shortTitle) = kind switch
             {
-                DiskFilterKind.Videos => "视频与录屏文件",
-                DiskFilterKind.Installers => "安装包与压缩包（≥20 MB）",
-                DiskFilterKind.AiModels => "AI 模型文件（≥50 MB）",
-                DiskFilterKind.RecentLarge => "近 30 天新增或修改的大文件（≥50 MB）",
-                _ => "筛选结果"
+                DiskFilterKind.Videos => ("视频与录屏文件", "视频录屏"),
+                DiskFilterKind.Installers => ("安装包与压缩包（≥20 MB）", "安装包"),
+                DiskFilterKind.AiModels => ("AI 模型文件（≥50 MB）", "AI 模型"),
+                DiskFilterKind.RecentLarge => ("近 30 天新增或修改的大文件（≥50 MB）", "近期大文件"),
+                _ => ("筛选结果", "筛选结果")
             };
+            SyncChartsWithNodes(items.Select(i => i.Node), shortTitle, true);
             DiskBreadcrumb.Text = $"{root.Path} · {label}";
-            DiskFilterSummary.Text = $"找到 {items.Count} 项 · 合计 {Format.Bytes(items.Sum(i => i.Bytes))}";
+            DiskFilterSummary.Text = $"找到 {items.Count} 项 · {Format.Bytes(items.Sum(i => i.Bytes))}";
             DiskUpButton.IsEnabled = true;
             if (items.Count > 0) LargeFilesGrid.SelectedIndex = 0;
+            UpdateDiskWaterline();
         }
         catch (OperationCanceledException) { DiskFilterSummary.Text = "筛选已取消"; }
         finally { diskFiltering = false; SetBusy(false, "筛选完成"); }
@@ -514,6 +830,8 @@ public partial class MainWindow
             var items = DiskCategoryAnalyzer.FlattenDuplicates(groups);
             LargeFilesGrid.SelectedItem = null;
             LargeFilesGrid.ItemsSource = items;
+            var redundant = items.Where(i => !i.IsPrimaryDuplicate).Select(i => i.Node).ToHashSet();
+            SyncChartsWithNodes(items.Select(i => i.Node), "重复大文件", true, redundant);
             DiskBreadcrumb.Text = $"{root.Path} · 单盘重复大文件检测（≥50 MB，SHA-256 精确核验）";
             DiskFilterSummary.Text = groups.Count == 0
                 ? "未发现重复大文件"
@@ -523,6 +841,7 @@ public partial class MainWindow
                 : $"查出 {groups.Count} 组完全相同的重复大文件，保留「建议保留」那一份即可，其余副本可移入回收站。";
             DiskUpButton.IsEnabled = true;
             if (items.Count > 0) LargeFilesGrid.SelectedIndex = 0;
+            UpdateDiskWaterline();
         }
         catch (OperationCanceledException) { DiskFilterSummary.Text = "重复检测已取消"; }
         catch (Exception ex) { ShowError(ex); }
@@ -543,6 +862,8 @@ public partial class MainWindow
             BrowseDirectory(currentDirectory ?? diskResult.Root);
             return;
         }
+        if (diskResult.IsPreview && !await EnsureFullDiskResultAsync())
+            return;
         diskFiltering = true;
         cancellation.Dispose(); cancellation = new();
         var token = cancellation.Token;
@@ -568,10 +889,10 @@ public partial class MainWindow
                     .ToArray();
                 return DiskCategoryAnalyzer.ToListItems(found, includeFolderPath: true);
             }, token);
-            if (mapMode) SwitchMapMode(false);
-            ToggleMapButton.IsEnabled = false;
             LargeFilesGrid.SelectedItem = null;
             LargeFilesGrid.ItemsSource = matches;
+            var chartTitle = filesOnly ? "全部文件" : $"搜索“{query}”";
+            SyncChartsWithNodes(matches.Select(m => m.Node), chartTitle, true);
             DiskBreadcrumb.Text = filesOnly ? $"全部 {matches.Count:N0} 个文件" : $"搜索“{query}”匹配到 {matches.Count:N0} 项";
             DiskFilterSummary.Text = $"合计 {Format.Bytes(matches.Sum(m => m.Bytes))}";
             DiskUpButton.IsEnabled = true;
@@ -580,37 +901,112 @@ public partial class MainWindow
         finally { diskFiltering = false; SetBusy(false, "搜索结束"); }
     }
 
-    private void OnToggleMapView(object sender, RoutedEventArgs e) => SwitchMapMode(!mapMode);
+    private void OnSwitchSunburstView(object sender, RoutedEventArgs e) => SwitchMapMode(false);
+    private void OnToggleMapView(object sender, RoutedEventArgs e) => SwitchMapMode(true);
 
     private void SwitchMapMode(bool enableMap)
     {
         mapMode = enableMap;
         DiskMap.Visibility = enableMap ? Visibility.Visible : Visibility.Collapsed;
-        LargeFilesGrid.Visibility = enableMap ? Visibility.Collapsed : Visibility.Visible;
-        ToggleMapButton.Content = enableMap ? "列表视图" : "矩形图";
+        if (SunburstMap != null) SunburstMap.Visibility = enableMap ? Visibility.Collapsed : Visibility.Visible;
+        LargeFilesGrid.Visibility = Visibility.Visible;
+        UpdateMapToggleStyles();
+    }
+
+    private void UpdateMapToggleStyles()
+    {
+        if (ChartSunburstButton == null || ToggleMapButton == null) return;
+        ApplySegmentButtonStyle(ChartSunburstButton, !mapMode);
+        ApplySegmentButtonStyle(ToggleMapButton, mapMode);
+    }
+
+    private static void ApplySegmentButtonStyle(Button button, bool active)
+    {
+        if (active)
+        {
+            button.Background = ThemeManager.GetBrush("CardBgBrush");
+            button.BorderBrush = ThemeManager.GetBrush("CardBorderBrush");
+            button.BorderThickness = new Thickness(1);
+            button.Foreground = ThemeManager.GetBrush("InkPrimaryBrush");
+            button.FontWeight = FontWeights.SemiBold;
+        }
+        else
+        {
+            button.Background = Brushes.Transparent;
+            button.BorderBrush = Brushes.Transparent;
+            button.BorderThickness = new Thickness(1);
+            button.Foreground = ThemeManager.GetBrush("InkSecondaryBrush");
+            button.FontWeight = FontWeights.Normal;
+        }
+    }
+
+    private void OnMapSmallItemsSelected()
+    {
+        if (currentDirectory != null)
+            LargeFilesGrid.ScrollIntoView(LargeFilesGrid.Items.Count > 0 ? LargeFilesGrid.Items[^1] : null);
     }
 
     private void OnLargeFileSelected(object sender, SelectionChangedEventArgs e)
     {
+        if (syncingSelection) return;
         if (LargeFilesGrid.SelectedItem is DiskListItem item)
         {
-            ShowAssessment(item.Node, item);
-            DiskMap.SelectNode(item.Node);
+            syncingSelection = true;
+            try
+            {
+                ShowAssessment(item.Node, item);
+                DiskMap.SelectNode(item.Node);
+                SunburstMap?.SelectNode(item.Node);
+            }
+            finally { syncingSelection = false; }
         }
     }
 
     private void OnMapNodeSelected(ScanNode node)
     {
-        if ((busy && !refreshingDisk) || diskFiltering) return;
-        if (LargeFilesGrid.ItemsSource is IEnumerable<DiskListItem> items)
-            LargeFilesGrid.SelectedItem = items.FirstOrDefault(i => ReferenceEquals(i.Node, node));
-        ShowAssessment(node);
+        if ((busy && !refreshingDisk) || diskFiltering || syncingSelection) return;
+        syncingSelection = true;
+        try
+        {
+            if (LargeFilesGrid.ItemsSource is IEnumerable<DiskListItem> items)
+            {
+                var list = items as IList<DiskListItem> ?? items.ToList();
+                var direct = list.FirstOrDefault(i => ReferenceEquals(i.Node, node));
+                if (direct == null)
+                {
+                    // 深层子扇区点击：向上回溯定位右侧列表中的顶层父行
+                    var cursor = node.Parent;
+                    while (cursor != null && direct == null)
+                    {
+                        direct = list.FirstOrDefault(i => ReferenceEquals(i.Node, cursor));
+                        cursor = cursor.Parent;
+                    }
+                }
+                if (direct != null)
+                {
+                    LargeFilesGrid.SelectedItem = direct;
+                    LargeFilesGrid.ScrollIntoView(direct);
+                }
+            }
+            DiskMap.SelectNode(node);
+            SunburstMap?.SelectNode(node);
+            ShowAssessment(node);
+        }
+        finally { syncingSelection = false; }
     }
 
-    private void OnMapNodeOpened(ScanNode node)
+    private async void OnMapNodeOpened(ScanNode node)
     {
         if ((!busy || refreshingDisk) && !diskFiltering && node.IsDirectory && node.LinkTarget == null)
+        {
+            var targetPath = node.Path;
+            if (diskResult?.IsPreview == true)
+            {
+                if (!await EnsureFullDiskResultAsync() || diskResult == null) return;
+                node = FindNodeByPath(diskResult.Root, targetPath) ?? diskResult.Root;
+            }
             BrowseDirectory(node);
+        }
     }
 
     private void ShowAssessment(ScanNode node, DiskListItem? item = null)
@@ -637,10 +1033,12 @@ public partial class MainWindow
 
     private void UpdateSelectedVerdictBadge(string badgeKind)
     {
+        currentSelectedBadgeKind = badgeKind;
         if (SelectedVerdictBadge == null || ItemVerdict == null) return;
         var converter = new BadgeBrushConverter();
-        SelectedVerdictBadge.Background = (Brush)converter.Convert(badgeKind, typeof(Brush), "bg", System.Globalization.CultureInfo.CurrentCulture);
-        ItemVerdict.Foreground = (Brush)converter.Convert(badgeKind, typeof(Brush), "fg", System.Globalization.CultureInfo.CurrentCulture);
+        SelectedVerdictBadge.Background = (Brush)converter.Convert(badgeKind, typeof(Brush), "verdict-bg", System.Globalization.CultureInfo.CurrentCulture);
+        SelectedVerdictBadge.BorderBrush = (Brush)converter.Convert(badgeKind, typeof(Brush), "verdict-border", System.Globalization.CultureInfo.CurrentCulture);
+        ItemVerdict.Foreground = (Brush)converter.Convert(badgeKind, typeof(Brush), "verdict-fg", System.Globalization.CultureInfo.CurrentCulture);
     }
 
     private async Task InspectSelectionAsync(ScanNode node, string originalDetail)
@@ -671,6 +1069,12 @@ public partial class MainWindow
     private async void OnExplainWithAi(object sender, RoutedEventArgs e)
     {
         if (busy || selectedDiskNode == null) return;
+        if (diskResult?.IsPreview == true)
+        {
+            var path = selectedDiskNode.Path;
+            if (!await EnsureFullDiskResultAsync() || diskResult == null) return;
+            selectedDiskNode = FindNodeByPath(diskResult.Root, path) ?? selectedDiskNode;
+        }
         var node = selectedDiskNode;
         await selectedInspectionTask;
         if (!ReferenceEquals(node, selectedDiskNode) || selectedInspection == null || busy) return;
@@ -722,6 +1126,23 @@ public partial class MainWindow
             ? (LargeFilesGrid.SelectedItem as DiskListItem)?.Node
             : (contextMenuDiskNode ?? (LargeFilesGrid.SelectedItem as DiskListItem)?.Node);
         PrepareDiskContextMenu(node, e);
+    }
+
+    private void OnSunburstPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var node = SunburstMap.HitTestNode(e.GetPosition(SunburstMap));
+        if (node != null)
+        {
+            SunburstMap.SelectNode(node);
+            OnMapNodeSelected(node);
+            contextMenuDiskNode = node;
+            suppressNextDiskContextMenu = false;
+        }
+        else
+        {
+            contextMenuDiskNode = null;
+            suppressNextDiskContextMenu = true;
+        }
     }
 
     private void OnDiskMapPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)

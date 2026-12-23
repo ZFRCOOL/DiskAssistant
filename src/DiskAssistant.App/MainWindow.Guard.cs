@@ -82,10 +82,51 @@ public partial class MainWindow
                 GuardDriveSelector.SelectedIndex = 0;
             }
             UpdateGuardDriveWarning();
+            UpdateGuardDriveFlowHeader();
         }
         finally
         {
             updatingGuardControls = false;
+        }
+    }
+
+    private void UpdateGuardDriveFlowHeader()
+    {
+        if (SourceCDriveWaterline == null || TargetDriveWaterline == null) return;
+        var sysRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+        try
+        {
+            var sysDrive = new DriveInfo(sysRoot);
+            if (sysDrive.IsReady && sysDrive.TotalSize > 0)
+            {
+                var ratio = Math.Clamp((sysDrive.TotalSize - sysDrive.AvailableFreeSpace) / (double)sysDrive.TotalSize, 0d, 1d);
+                var pct = ratio * 100d;
+                SourceCDriveTitle.Text = $"源盘 · {sysRoot.TrimEnd('\\')}";
+                SourceCDriveSub.Text = $"{pct:F0}% · 剩 {Format.Bytes(sysDrive.AvailableFreeSpace)}";
+                SourceCDriveWaterline.UsedRatio = ratio;
+                SourceCDriveWaterline.WarningLevel = pct >= 90 ? 2 : pct >= 80 ? 1 : 0;
+                SourceCDriveSub.Foreground = pct >= 90
+                    ? ThemeManager.GetBrush("DangerTextBrush")
+                    : pct >= 80
+                        ? ThemeManager.GetBrush("WarnTextBrush")
+                        : ThemeManager.GetBrush("InkMutedBrush");
+            }
+        }
+        catch { }
+
+        if (GuardDriveSelector?.SelectedItem is DriveHealthInfo target && target.TotalBytes > 0)
+        {
+            var usedRatio = Math.Clamp(target.UsedPercent / 100d, 0d, 1d);
+            TargetDriveWaterline.UsedRatio = Math.Clamp(1d - usedRatio, 0.02d, 1d);
+            TargetDriveSub.Text = $"剩 {Format.Bytes(target.FreeBytes)}";
+            TargetDriveSub.Foreground = target.IsHighLoad
+                ? ThemeManager.GetBrush("WarnTextBrush")
+                : ThemeManager.GetBrush("SafeTextBrush");
+        }
+        else
+        {
+            TargetDriveWaterline.UsedRatio = 0;
+            TargetDriveSub.Text = "";
         }
     }
 
@@ -222,6 +263,7 @@ public partial class MainWindow
     {
         var selectedPath = (FolderGuardGrid.SelectedItem as FolderGuardItem)?.SourcePath;
         folderGuardItems = CDriveHogScanner.SortItems(folderGuardItems).ToList();
+        FolderGuardGrid.Tag = folderGuardItems.Where(i => i.Bytes.HasValue).Select(i => i.Bytes!.Value).DefaultIfEmpty(0).Max();
         FolderGuardGrid.ItemsSource = folderGuardItems;
         if (selectedPath != null)
             FolderGuardGrid.SelectedItem = folderGuardItems.FirstOrDefault(i =>
@@ -291,9 +333,10 @@ public partial class MainWindow
         if (updatingGuardControls || GuardDriveSelector.SelectedItem is not DriveHealthInfo drive) return;
         var nextRoot = Path.Combine(drive.Root, "DiskGuard");
         GuardRootBox.Text = nextRoot;
-        appSettings = appSettings with { GuardRoot = nextRoot };
+        appSettings = appSettings with { GuardRoot = nextRoot, Theme = ThemeManager.CurrentTheme };
         AppSettings.Save(appSettings);
         UpdateGuardDriveWarning();
+        UpdateGuardDriveFlowHeader();
         RefreshEnvGuardItems();
         RefreshFolderGuardItems(includeAutoDiscovery: true);
     }
@@ -312,7 +355,7 @@ public partial class MainWindow
             return;
         }
         GuardRootBox.Text = chosen;
-        appSettings = appSettings with { GuardRoot = chosen };
+        appSettings = appSettings with { GuardRoot = chosen, Theme = ThemeManager.CurrentTheme };
         AppSettings.Save(appSettings);
         updatingGuardControls = true;
         try
@@ -320,6 +363,7 @@ public partial class MainWindow
             GuardDriveSelector.SelectedItem = guardDrives.FirstOrDefault(d =>
                 d.Root.Equals(chosenRoot, StringComparison.OrdinalIgnoreCase));
             UpdateGuardDriveWarning();
+            UpdateGuardDriveFlowHeader();
         }
         finally
         {
@@ -469,7 +513,7 @@ public partial class MainWindow
         {
             diskScanner.ClearLast();
             await Task.Run(() => ScanIndexStore.RelocateAllIndexes(sourceDir, targetDir));
-            appSettings = appSettings with { CustomIndexDirectory = targetDir };
+            appSettings = appSettings with { CustomIndexDirectory = targetDir, Theme = ThemeManager.CurrentTheme };
             AppSettings.Save(appSettings);
             OperationLog.TryWrite("relocate-index", new { sourceDir, targetDir, size });
             RefreshIndexStatus();

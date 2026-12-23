@@ -5,25 +5,80 @@ public sealed class FolderComposition
     private readonly long[] sizes = new long[8];
     private static readonly string[] Labels = ["AI 模型", "视频与音频", "图片", "压缩包与镜像", "程序与组件", "文档与数据库", "源码", "其他内容"];
 
-    internal void AddFile(string path, long bytes)
+    internal void AddFile(string path, long bytes) => AddFile(path.AsSpan(), bytes);
+
+    internal void AddFile(ReadOnlySpan<char> pathOrName, long bytes)
     {
-        var index = System.IO.Path.GetExtension(path).ToLowerInvariant() switch
-        {
-            ".gguf" or ".safetensors" or ".ckpt" or ".onnx" or ".pt" or ".pth" => 0,
-            ".mp4" or ".mkv" or ".mov" or ".avi" or ".mp3" or ".wav" or ".flac" => 1,
-            ".jpg" or ".jpeg" or ".png" or ".heic" or ".webp" => 2,
-            ".zip" or ".7z" or ".rar" or ".iso" or ".tar" or ".gz" => 3,
-            ".exe" or ".dll" or ".pyd" or ".msi" or ".msix" => 4,
-            ".pdf" or ".docx" or ".xlsx" or ".pptx" or ".db" or ".sqlite" or ".sqlite3" => 5,
-            ".py" or ".cs" or ".js" or ".ts" or ".cpp" or ".rs" or ".ipynb" => 6,
-            _ => 7
-        };
+        var ext = GetExtensionSpan(pathOrName);
+        var index = ClassifyExtension(ext);
         sizes[index] += bytes;
     }
+
     internal void Add(FolderComposition other)
     {
         for (var index = 0; index < sizes.Length; index++) sizes[index] += other.sizes[index];
     }
+
+    internal long[] CopySizes() => (long[])sizes.Clone();
+
+    internal static FolderComposition FromSizes(long[] values)
+    {
+        if (values.Length != 8)
+            throw new InvalidDataException("目录构成统计长度无效");
+        var comp = new FolderComposition();
+        Array.Copy(values, comp.sizes, 8);
+        return comp;
+    }
+
+    private static ReadOnlySpan<char> GetExtensionSpan(ReadOnlySpan<char> path)
+    {
+        var lastSep = path.LastIndexOfAny('\\', '/');
+        var name = lastSep >= 0 ? path[(lastSep + 1)..] : path;
+        var dot = name.LastIndexOf('.');
+        return dot >= 0 && dot < name.Length - 1 ? name[dot..] : ReadOnlySpan<char>.Empty;
+    }
+
+    private static int ClassifyExtension(ReadOnlySpan<char> ext)
+    {
+        if (ext.IsEmpty) return 7;
+        return ext.Length switch
+        {
+            3 => ext.Equals(".pt", StringComparison.OrdinalIgnoreCase) ? 0
+                : ext.Equals(".ts", StringComparison.OrdinalIgnoreCase) || ext.Equals(".py", StringComparison.OrdinalIgnoreCase)
+                  || ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) || ext.Equals(".js", StringComparison.OrdinalIgnoreCase)
+                  || ext.Equals(".rs", StringComparison.OrdinalIgnoreCase) ? 6
+                : ext.Equals(".7z", StringComparison.OrdinalIgnoreCase) || ext.Equals(".gz", StringComparison.OrdinalIgnoreCase) ? 3
+                : ext.Equals(".db", StringComparison.OrdinalIgnoreCase) ? 5
+                : 7,
+            4 => ext.Equals(".pth", StringComparison.OrdinalIgnoreCase) ? 0
+                : ext.Equals(".mp4", StringComparison.OrdinalIgnoreCase) || ext.Equals(".mkv", StringComparison.OrdinalIgnoreCase)
+                  || ext.Equals(".mov", StringComparison.OrdinalIgnoreCase) || ext.Equals(".avi", StringComparison.OrdinalIgnoreCase)
+                  || ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase) || ext.Equals(".wav", StringComparison.OrdinalIgnoreCase) ? 1
+                : ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) || ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ? 2
+                : ext.Equals(".zip", StringComparison.OrdinalIgnoreCase) || ext.Equals(".rar", StringComparison.OrdinalIgnoreCase)
+                  || ext.Equals(".iso", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tar", StringComparison.OrdinalIgnoreCase) ? 3
+                : ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) || ext.Equals(".dll", StringComparison.OrdinalIgnoreCase)
+                  || ext.Equals(".pyd", StringComparison.OrdinalIgnoreCase) || ext.Equals(".msi", StringComparison.OrdinalIgnoreCase) ? 4
+                : ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase) ? 5
+                : ext.Equals(".cpp", StringComparison.OrdinalIgnoreCase) ? 6
+                : 7,
+            5 => ext.Equals(".gguf", StringComparison.OrdinalIgnoreCase) || ext.Equals(".ckpt", StringComparison.OrdinalIgnoreCase)
+                  || ext.Equals(".onnx", StringComparison.OrdinalIgnoreCase) ? 0
+                : ext.Equals(".flac", StringComparison.OrdinalIgnoreCase) ? 1
+                : ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) || ext.Equals(".heic", StringComparison.OrdinalIgnoreCase)
+                  || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase) ? 2
+                : ext.Equals(".msix", StringComparison.OrdinalIgnoreCase) ? 4
+                : ext.Equals(".docx", StringComparison.OrdinalIgnoreCase) || ext.Equals(".xlsx", StringComparison.OrdinalIgnoreCase)
+                  || ext.Equals(".pptx", StringComparison.OrdinalIgnoreCase) ? 5
+                : 7,
+            6 => ext.Equals(".ipynb", StringComparison.OrdinalIgnoreCase) ? 6 : 7,
+            7 => ext.Equals(".sqlite", StringComparison.OrdinalIgnoreCase) ? 5 : 7,
+            8 => ext.Equals(".sqlite3", StringComparison.OrdinalIgnoreCase) ? 5 : 7,
+            12 => ext.Equals(".safetensors", StringComparison.OrdinalIgnoreCase) ? 0 : 7,
+            _ => 7
+        };
+    }
+
     public string Summary => string.Join("，", sizes.Select((bytes, index) => (Bytes: bytes, Index: index)).Where(v => v.Bytes > 0).OrderByDescending(v => v.Bytes).Take(3)
         .Select(v => $"{Labels[v.Index]} {Format.Bytes(v.Bytes)}（{v.Bytes * 100d / sizes.Sum():F0}%）"));
 

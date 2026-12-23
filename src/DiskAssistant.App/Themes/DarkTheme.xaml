@@ -1,0 +1,56 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- 画布与表面 -->
+  <SolidColorBrush x:Key="WindowBgBrush" Color="#0E1116"/>
+  <SolidColorBrush x:Key="SidebarBgBrush" Color="#12161E"/>
+  <SolidColorBrush x:Key="CardBgBrush" Color="#171C26"/>
+  <SolidColorBrush x:Key="CardElevatedBgBrush" Color="#1D2432"/>
+  <SolidColorBrush x:Key="SubtleFillBrush" Color="#242C3D"/>
+  <SolidColorBrush x:Key="SubtleHoverBrush" Color="#2C364A"/>
+  <SolidColorBrush x:Key="SubtlePressedBrush" Color="#354159"/>
+  <SolidColorBrush x:Key="RowHoverBrush" Color="#1C2331"/>
+  <SolidColorBrush x:Key="ComboPopupBgBrush" Color="#1D2432"/>
+
+  <!-- 边框与分隔线 -->
+  <SolidColorBrush x:Key="CardBorderBrush" Color="#262F42"/>
+  <SolidColorBrush x:Key="DividerBrush" Color="#1E2534"/>
+  <SolidColorBrush x:Key="ScrollThumbBrush" Color="#334155"/>
+
+  <!-- 文字墨阶 -->
+  <SolidColorBrush x:Key="InkPrimaryBrush" Color="#F1F5F9"/>
+  <SolidColorBrush x:Key="InkSecondaryBrush" Color="#94A3B8"/>
+  <SolidColorBrush x:Key="InkMutedBrush" Color="#64748B"/>
+  <SolidColorBrush x:Key="InkOnAccentBrush" Color="#FFFFFF"/>
+
+  <!-- 唯一主控焦点：哑光石墨岩蓝 -->
+  <SolidColorBrush x:Key="AccentPrimaryBrush" Color="#5C7CFA"/>
+  <SolidColorBrush x:Key="AccentHoverBrush" Color="#748FFC"/>
+  <SolidColorBrush x:Key="AccentPressedBrush" Color="#4C6EF5"/>
+  <SolidColorBrush x:Key="AccentSoftBgBrush" Color="#1B243B"/>
+
+  <!-- 图表静谧同色系冷石板灰蓝阶梯 -->
+  <SolidColorBrush x:Key="ChartTonal1" Color="#526079"/>
+  <SolidColorBrush x:Key="ChartTonal2" Color="#435066"/>
+  <SolidColorBrush x:Key="ChartTonal3" Color="#364154"/>
+  <SolidColorBrush x:Key="ChartTonal4" Color="#2B3445"/>
+  <SolidColorBrush x:Key="ChartTonal5" Color="#222A38"/>
+
+  <!-- 正向关键节点：温润松石翠 -->
+  <SolidColorBrush x:Key="SafeFocalBrush" Color="#2DD4BF"/>
+  <SolidColorBrush x:Key="SafeHoverBrush" Color="#5EEAD4"/>
+  <SolidColorBrush x:Key="SafeSoftBgBrush" Color="#0D2E2B"/>
+  <SolidColorBrush x:Key="SafeBorderBrush" Color="#134E4A"/>
+  <SolidColorBrush x:Key="SafeTextBrush" Color="#5EEAD4"/>
+
+  <!-- 关注预警：克制琥珀 -->
+  <SolidColorBrush x:Key="WarnFocalBrush" Color="#FBBF24"/>
+  <SolidColorBrush x:Key="WarnSoftBgBrush" Color="#2E220B"/>
+  <SolidColorBrush x:Key="WarnBorderBrush" Color="#5C4314"/>
+  <SolidColorBrush x:Key="WarnTextBrush" Color="#FCD34D"/>
+
+  <!-- 红线告警：克制暗红 -->
+  <SolidColorBrush x:Key="DangerFocalBrush" Color="#FA5252"/>
+  <SolidColorBrush x:Key="DangerSoftBgBrush" Color="#301216"/>
+  <SolidColorBrush x:Key="DangerBorderBrush" Color="#5E2129"/>
+  <SolidColorBrush x:Key="DangerTextBrush" Color="#FFA8A8"/>
+</ResourceDictionary>

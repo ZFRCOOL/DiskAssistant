@@ -1,14 +1,89 @@
-<Window x:Class="DiskAssistant.App.AiExplanationDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="AI 解释" Width="700" Height="720" MinWidth="460" MinHeight="450" WindowStartupLocation="CenterOwner" Background="#F7FAF8" ShowInTaskbar="False">
-  <Grid Margin="22"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <StackPanel><TextBlock Text="AI 辅助判断" FontSize="22" FontWeight="SemiBold"/><TextBlock x:Name="Target" Margin="0,8,0,14" TextWrapping="Wrap"/></StackPanel>
-    <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <TextBlock Text="API 基础地址" VerticalAlignment="Center"/><TextBox x:Name="BaseUrl" Grid.Column="1" Margin="0,0,0,7"/>
-      <TextBlock Grid.Row="1" Text="模型名称" VerticalAlignment="Center"/><ComboBox x:Name="Model" Grid.Row="1" Grid.Column="1" IsEditable="True" Padding="8" Margin="0,0,0,7"/>
-      <TextBlock Grid.Row="2" Text="API 密钥" VerticalAlignment="Center"/><PasswordBox x:Name="ApiKey" Grid.Row="2" Grid.Column="1" Padding="10" Margin="0,0,0,7"/>
-      <TextBlock Grid.Row="3" Grid.ColumnSpan="2" Text="发送下方预览中的文件路径、元数据与检查摘要到所填服务。密钥在本次运行期间保留，调用费用按服务账户计费。" FontSize="12" Foreground="#697D70" TextWrapping="Wrap" Margin="0,4,0,12"/>
+<Window x:Class="DiskAssistant.App.AiExplanationDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="AI 解释"
+        Width="700" Height="700" MinWidth="460" MinHeight="450"
+        WindowStyle="None" ResizeMode="CanResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="{DynamicResource WindowBgBrush}">
+  <shell:WindowChrome.WindowChrome>
+    <shell:WindowChrome CaptionHeight="42" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="14" UseAeroCaptionButtons="False"/>
+  </shell:WindowChrome.WindowChrome>
+
+  <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="14">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <!-- 顶部标题栏 -->
+      <DockPanel Grid.Row="0" Margin="22,16,12,10">
+        <Button DockPanel.Dock="Right" Style="{StaticResource WindowsClose}" Width="36" Height="28" Click="OnClose" ToolTip="关闭" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+          <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+        </Button>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Border Width="32" Height="32" CornerRadius="8" Background="{DynamicResource AccentSoftBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Margin="0,0,10,0">
+            <TextBlock Text="&#xE950;" FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="{DynamicResource AccentPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <TextBlock Text="AI 辅助判断" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" VerticalAlignment="Center"/>
+        </StackPanel>
+      </DockPanel>
+
+      <!-- 目标与接口配置 -->
+      <StackPanel Grid.Row="1" Margin="22,0,22,10">
+        <Border Background="{DynamicResource CardElevatedBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,0,0,12">
+          <TextBlock x:Name="Target" FontSize="11.5" FontFamily="Cascadia Mono, Consolas, Segoe UI" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap"/>
+        </Border>
+
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="86"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+
+          <TextBlock Text="API 地址" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}"/>
+          <TextBox x:Name="BaseUrl" Grid.Column="1" Margin="0,0,0,8" FontSize="12" Padding="10,6"/>
+
+          <TextBlock Grid.Row="1" Text="模型名称" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}"/>
+          <ComboBox x:Name="Model" Grid.Row="1" Grid.Column="1" IsEditable="True" Padding="8,5" Margin="0,0,0,8" FontSize="12"/>
+
+          <TextBlock Grid.Row="2" Text="API 密钥" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}"/>
+          <PasswordBox x:Name="ApiKey" Grid.Row="2" Grid.Column="1" Padding="10,6" Margin="0,0,0,8" FontSize="12"/>
+
+          <TextBlock Grid.Row="3" Grid.ColumnSpan="2"
+                     Text="仅发送下方预览中的文件路径、元数据与检查摘要至所填服务。密钥仅在本次运行期间保留，费用按服务账户计费。"
+                     FontSize="11" Foreground="{DynamicResource InkMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+        </Grid>
+      </StackPanel>
+
+      <!-- 下划线 Tab：发送内容 / AI 建议 -->
+      <TabControl Grid.Row="2" x:Name="ContentTabs" Style="{StaticResource UnderlineTabs}" Margin="22,0,22,0">
+        <TabItem Header="发送内容">
+          <TextBox x:Name="Evidence" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="11.5" FontFamily="Cascadia Mono, Consolas, Segoe UI"/>
+        </TabItem>
+        <TabItem Header="AI 建议">
+          <TextBox x:Name="Answer" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="12.5"/>
+        </TabItem>
+      </TabControl>
+
+      <TextBlock Grid.Row="3" x:Name="Status" Text="检查预览后，点击发送并解释。" TextWrapping="Wrap" Margin="22,12,22,8" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}"/>
+
+      <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="22,4,22,20">
+        <Button Content="关闭" Click="OnClose" Padding="15,8" Margin="0,0,8,0"/>
+        <Button x:Name="SendButton" Content="发送并解释" Style="{StaticResource Primary}" Padding="18,8" Click="OnSend"/>
+      </StackPanel>
     </Grid>
-    <TabControl Grid.Row="2" x:Name="ContentTabs"><TabItem Header="发送内容"><TextBox x:Name="Evidence" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="12"/></TabItem><TabItem Header="AI 建议"><TextBox x:Name="Answer" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="13"/></TabItem></TabControl>
-    <TextBlock Grid.Row="3" x:Name="Status" Text="检查预览后，点击发送并解释。" TextWrapping="Wrap" Margin="0,12" Foreground="#436D57"/>
-    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="关闭" Click="OnClose" Margin="0,0,8,0"/><Button x:Name="SendButton" Content="发送并解释" Style="{StaticResource Primary}" Click="OnSend"/></StackPanel>
-  </Grid>
+  </Border>
 </Window>

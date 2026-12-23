@@ -67,7 +67,7 @@ public partial class MainWindow
             InstallDateText = localTime.ToString("yyyy-MM-dd");
             SortDateText = localTime.ToString("yyyyMMddHHmmss");
             BadgeText = "待清残留";
-            BadgeKind = "warn";
+            BadgeKind = "attention";
             SubtitleText = pending.LastResidueCount > 0
                 ? $"上次扫出 {pending.LastResidueCount} 项残留 · 卸载于 {localTime:MM-dd HH:mm}"
                 : $"{(string.IsNullOrWhiteSpace(pending.LastNote) ? "待深扫注册表与文件残留" : pending.LastNote)} · {localTime:MM-dd HH:mm}";
@@ -231,7 +231,12 @@ public partial class MainWindow
             });
 
             try { await Task.WhenAll(tasks); } catch (OperationCanceledException) { }
-            await Dispatcher.InvokeAsync(UpdateAppInventorySummary);
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (AppsGrid?.ItemsSource is IReadOnlyList<AppRowItem> shown)
+                    AppsGrid.Tag = shown.Select(r => r.EffectiveBytes).DefaultIfEmpty(0).Max();
+                UpdateAppInventorySummary();
+            });
         }, token);
     }
 
@@ -268,6 +273,12 @@ public partial class MainWindow
             AppFilterPendingResidueButton.Content = pendingResidues.Count > 0
                 ? $"待清残留 ({pendingResidues.Count})"
                 : "待清残留";
+        }
+
+        if (Nav2ResidueBadge != null && Nav2ResidueCount != null)
+        {
+            Nav2ResidueBadge.Visibility = pendingResidues.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Nav2ResidueCount.Text = pendingResidues.Count.ToString();
         }
 
         if (PendingResidueBanner != null && PendingResidueBannerText != null)
@@ -339,6 +350,7 @@ public partial class MainWindow
             };
 
         var result = ordered.ToArray();
+        AppsGrid.Tag = result.Select(r => r.EffectiveBytes).DefaultIfEmpty(0).Max();
         AppsGrid.ItemsSource = result;
         UpdateAppInventorySummary();
         UpdateUninstallerActionButtons(AppsGrid.SelectedItem as AppRowItem);

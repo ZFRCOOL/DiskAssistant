@@ -8,6 +8,7 @@ public sealed class ScanNode
     private readonly List<ScanNode>? children;
     private readonly IReadOnlyList<InstalledApp> applications;
     private FileAssessment? assessment;
+    private FolderComposition? composition;
     private int skipped;
     private long allocatedBytes = -1;
     private long ownAllocatedBytes;
@@ -22,6 +23,75 @@ public sealed class ScanNode
         Parent = parent;
         this.applications = applications;
         if (directory) children = [];
+    }
+
+    private ScanNode(string nameOrPath, bool directory, ScanNode? parent, IReadOnlyList<InstalledApp> applications, bool preSliced)
+    {
+        _ = preSliced;
+        if (directory) flags |= 1;
+        this.nameOrPath = nameOrPath;
+        Parent = parent;
+        this.applications = applications;
+        if (directory) children = [];
+    }
+
+    public static ScanNode CreatePreviewNode(
+        string nameOrPath,
+        bool directory,
+        ScanNode? parent,
+        IReadOnlyList<InstalledApp> applications,
+        long bytes,
+        long fileCount,
+        long? allocated,
+        int skipped,
+        string? linkTarget,
+        FolderComposition? composition)
+    {
+        var node = new ScanNode(nameOrPath, directory, parent, applications, preSliced: true)
+        {
+            Bytes = bytes,
+            FileCount = fileCount,
+            allocatedBytes = allocated ?? -1,
+            skipped = skipped,
+            OwnSkipped = skipped,
+            LinkTarget = linkTarget,
+            composition = composition
+        };
+        return node;
+    }
+
+    internal static ScanNode CreateFromCache(
+        string nameOrPath,
+        bool directory,
+        ScanNode? parent,
+        IReadOnlyList<InstalledApp> applications,
+        long bytes,
+        long? allocated,
+        long? ownFileAllocated,
+        long? ownAllocated,
+        ulong fileIdHigh,
+        ulong fileIdLow,
+        bool shared,
+        int ownSkipped,
+        string? linkTarget,
+        long lastWriteUtcTicks)
+    {
+        var node = new ScanNode(nameOrPath, directory, parent, applications, preSliced: true)
+        {
+            Bytes = bytes,
+            allocatedBytes = allocated ?? -1,
+            ownFileAllocatedBytes = ownFileAllocated ?? -1,
+            ownAllocatedBytes = ownAllocated ?? -1,
+            FileIdHigh = fileIdHigh,
+            FileIdLow = fileIdLow,
+            skipped = ownSkipped,
+            OwnSkipped = ownSkipped,
+            LinkTarget = linkTarget,
+            lastWriteUtcTicks = lastWriteUtcTicks,
+            FileCount = directory ? 0 : 1
+        };
+        if (shared) node.flags |= 2;
+        return node;
     }
 
     public string Path => (IsDirectory || Parent == null) ? nameOrPath : System.IO.Path.Combine(Parent.Path, nameOrPath);
@@ -55,19 +125,24 @@ public sealed class ScanNode
         get => (FileIdHigh != 0 || FileIdLow != 0) ? $"{FileIdHigh:X16}{FileIdLow:X16}" : null;
         internal set => ParseIdentity(value, out var hi, out var lo, this);
     }
-    internal static void ParseIdentity(string? value, out ulong hi, out ulong lo, ScanNode? target = null)
+
+    internal static void ParseIdentity(string? value, out ulong hi, out ulong lo, ScanNode? target = null) =>
+        ParseIdentity(value.AsSpan(), out hi, out lo, target);
+
+    internal static void ParseIdentity(ReadOnlySpan<char> value, out ulong hi, out ulong lo, ScanNode? target = null)
     {
-        hi = 0; lo = 0;
-        if (!string.IsNullOrEmpty(value))
+        hi = 0;
+        lo = 0;
+        if (!value.IsEmpty)
         {
             if (value.Length == 32 &&
-                ulong.TryParse(value.AsSpan(0, 16), NumberStyles.HexNumber, null, out var parsedHi) &&
-                ulong.TryParse(value.AsSpan(16, 16), NumberStyles.HexNumber, null, out var parsedLo))
+                TryParseHexUInt64(value[..16], out var parsedHi) &&
+                TryParseHexUInt64(value[16..], out var parsedLo))
             {
                 hi = parsedHi;
                 lo = parsedLo;
             }
-            else if (ulong.TryParse(value, NumberStyles.HexNumber, null, out var single))
+            else if (TryParseHexUInt64(value, out var single))
             {
                 lo = single;
             }
@@ -78,6 +153,26 @@ public sealed class ScanNode
             target.FileIdLow = lo;
         }
     }
+
+    private static bool TryParseHexUInt64(ReadOnlySpan<char> span, out ulong result)
+    {
+        result = 0;
+        if (span.IsEmpty || span.Length > 16) return false;
+        ulong value = 0;
+        for (var i = 0; i < span.Length; i++)
+        {
+            var c = span[i];
+            int digit;
+            if ((uint)(c - '0') <= 9) digit = c - '0';
+            else if ((uint)(c - 'A') <= 5) digit = c - 'A' + 10;
+            else if ((uint)(c - 'a') <= 5) digit = c - 'a' + 10;
+            else return false;
+            value = (value << 4) | (uint)digit;
+        }
+        result = value;
+        return true;
+    }
+
     public bool SharedAllocation
     {
         get => (flags & 2) != 0;
@@ -97,7 +192,43 @@ public sealed class ScanNode
         internal set { skipped = value; OwnSkipped = value; }
     }
     internal void SetTotalSkipped(int value) => skipped = value;
-    public FolderComposition? Composition { get; internal set; }
+
+    public FolderComposition? Composition
+    {
+        get
+        {
+            if (composition != null || !IsDirectory || LinkTarget != null) return composition;
+            var computed = new FolderComposition();
+            var pending = new Stack<ScanNode>();
+            if (children != null)
+            {
+                for (var i = 0; i < children.Count; i++)
+                    pending.Push(children[i]);
+            }
+            while (pending.TryPop(out var cur))
+            {
+                if (!cur.IsDirectory)
+                {
+                    computed.AddFile(cur.nameOrPath.AsSpan(), cur.Bytes);
+                }
+                else if (cur.LinkTarget == null)
+                {
+                    if (cur.composition != null)
+                    {
+                        computed.Add(cur.composition);
+                    }
+                    else if (cur.children != null)
+                    {
+                        for (var i = 0; i < cur.children.Count; i++)
+                            pending.Push(cur.children[i]);
+                    }
+                }
+            }
+            return composition = computed;
+        }
+        internal set => composition = value;
+    }
+
     public IReadOnlyList<ScanNode> Children => children ?? (IReadOnlyList<ScanNode>)Array.Empty<ScanNode>();
     public IEnumerable<ScanNode> Directories => Children.Where(n => n.IsDirectory).OrderByDescending(n => n.Bytes);
     public string SizeText => Format.Bytes(Bytes);
@@ -117,11 +248,9 @@ public sealed class ScanNode
                     $"NTFS 目录联接指向 {LinkTarget}。",
                     "无需清理；如需迁回原位请前往「还原与工具」。");
             }
-            var info = FileAnalyzer.Analyze(Path, IsDirectory, applications,
-                IsDirectory ? Children.Where(n => !n.IsDirectory).Select(n => n.Name).ToArray() : null,
-                IsDirectory ? Children.Where(n => n.IsDirectory).Select(n => n.Name).ToArray() : null);
-            if (Composition != null && Bytes > 0)
-                info = info.Purpose == "普通文件夹，内部用途需继续查看" ? Composition.Describe(FileCount) : info with { Evidence = info.Evidence + " 占用构成：" + Composition.Summary + "。" };
+            var info = FileAnalyzer.AnalyzeNode(this, applications);
+            if (IsDirectory && Bytes > 0 && Composition is { } comp)
+                info = info.Purpose == "普通文件夹，内部用途需继续查看" ? comp.Describe(FileCount) : info with { Evidence = info.Evidence + " 占用构成：" + comp.Summary + "。" };
             return assessment = info;
         }
     }
@@ -131,7 +260,10 @@ public sealed class ScanNode
     internal void InvalidateAssessmentChain()
     {
         for (var cursor = this; cursor != null; cursor = cursor.Parent)
+        {
             cursor.assessment = null;
+            cursor.composition = null;
+        }
     }
 
     public bool RemoveChildAndRecalculate(ScanNode target)
@@ -169,7 +301,7 @@ public sealed class ScanNode
         target.OwnAllocatedBytes = 0;
         target.OwnFileAllocatedBytes = 0;
         target.Skipped = 0;
-        target.Composition = null;
+        target.composition = null;
         target.InvalidateAssessmentChain();
         TreeScanner.Aggregate(root);
         return true;
@@ -192,6 +324,7 @@ public record TreeScanResult(ScanNode Root, bool Canceled, TimeSpan Elapsed)
     public string Method { get; init; } = "目录批量扫描";
     public DateTimeOffset ScannedUtc { get; init; } = DateTimeOffset.UtcNow;
     public bool FromCache { get; init; }
+    public bool IsPreview { get; init; }
     public string Note { get; init; } = "";
     public string AllocationScope { get; init; } = "默认数据流";
 }
@@ -271,6 +404,16 @@ public static class TreeScanner
         return new(root, canceled, clock.Elapsed);
     }
 
+    internal static void AggregateFromCache(IReadOnlyList<ScanNode> nodes)
+    {
+        for (var i = nodes.Count - 1; i >= 0; i--)
+        {
+            var node = nodes[i];
+            if (!node.IsDirectory) continue;
+            SummarizeDirectory(node);
+        }
+    }
+
     internal static void Aggregate(ScanNode root)
     {
         var directories = new List<ScanNode>();
@@ -299,18 +442,39 @@ public static class TreeScanner
         }
         for (var i = directories.Count - 1; i >= 0; i--)
         {
-            var directory = directories[i];
-            directory.Bytes = directory.Children.Sum(n => n.Bytes);
-            directory.FileCount = directory.Children.Sum(n => n.FileCount);
-            directory.SetTotalSkipped(directory.OwnSkipped + directory.Children.Sum(n => n.Skipped));
-            directory.AllocatedBytes = directory.Skipped == 0 && directory.OwnAllocatedBytes.HasValue && directory.Children.All(n => n.AllocatedBytes.HasValue)
-                ? checked(directory.OwnAllocatedBytes.Value + directory.Children.Sum(n => n.AllocatedBytes!.Value)) : null;
-            directory.Composition = new FolderComposition();
-            foreach (var child in directory.Children)
+            SummarizeDirectory(directories[i]);
+        }
+    }
+
+    private static void SummarizeDirectory(ScanNode directory)
+    {
+        long bytes = 0;
+        long fileCount = 0;
+        int totalSkipped = directory.OwnSkipped;
+        var ownAlloc = directory.OwnAllocatedBytes;
+        bool canAlloc = totalSkipped == 0 && ownAlloc.HasValue;
+        long allocSum = ownAlloc ?? 0;
+
+        var children = directory.Children;
+        for (var i = 0; i < children.Count; i++)
+        {
+            var child = children[i];
+            bytes += child.Bytes;
+            fileCount += child.FileCount;
+            totalSkipped += child.Skipped;
+            if (canAlloc)
             {
-                if (child.Composition != null) directory.Composition.Add(child.Composition);
-                else if (!child.IsDirectory) directory.Composition.AddFile(child.Name, child.Bytes);
+                if (child.Skipped > 0 || child.AllocatedBytes is not { } childAlloc)
+                    canAlloc = false;
+                else
+                    allocSum = checked(allocSum + childAlloc);
             }
         }
+
+        directory.Bytes = bytes;
+        directory.FileCount = fileCount;
+        directory.SetTotalSkipped(totalSkipped);
+        directory.AllocatedBytes = canAlloc && totalSkipped == 0 ? allocSum : null;
+        directory.Composition = null;
     }
 }

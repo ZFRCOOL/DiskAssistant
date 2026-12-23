@@ -125,10 +125,15 @@ internal static class M1GuardTests
     {
         var settingsFile = Path.Combine(sandbox, "settings.json");
         var customDir = Path.Combine(sandbox, "custom-index-dir");
-        var settings = new DiskAssistantSettings(Path.Combine(sandbox, "GuardRoot"), customDir);
+        var settings = new DiskAssistantSettings(Path.Combine(sandbox, "GuardRoot"), customDir, "Dark");
         AppSettings.Save(settings, settingsFile);
         var loaded = AppSettings.Load(settingsFile);
-        check(loaded.GuardRoot == settings.GuardRoot && loaded.CustomIndexDirectory == customDir, "AppSettings 持久化与读取正确");
+        check(loaded.GuardRoot == settings.GuardRoot && loaded.CustomIndexDirectory == customDir && loaded.Theme == "Dark", "AppSettings 持久化与主题读取正确");
+
+        var legacySettingsFile = Path.Combine(sandbox, "legacy-settings.json");
+        File.WriteAllText(legacySettingsFile, "{\"GuardRoot\":\"E:\\\\DiskGuard\"}");
+        var legacyLoaded = AppSettings.Load(legacySettingsFile);
+        check(legacyLoaded.Theme == "Light", "旧版缺失 Theme 字段的 settings.json 默认回退 Light");
         check(AppSettings.ResolveIndexPath(settingsFile) == Path.Combine(Path.GetFullPath(customDir), "scan-index.sqlite3"),
             "AppSettings 正确解析自定义索引路径");
 
