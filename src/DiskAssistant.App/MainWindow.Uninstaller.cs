@@ -96,6 +96,10 @@ public partial class MainWindow
         }
 
         public long EffectiveBytes => measuredBytes;
+        public bool IsMeasuring => PendingRecord == null && !sizeMeasured && measuredBytes <= 0 && !string.IsNullOrWhiteSpace(App.Location);
+        public string RowKey => PendingRecord != null
+            ? $"pending:{PendingRecord.Id}"
+            : $"{App.Kind}|{App.Hive}|{App.View}|{App.RegistryPath}|{App.PackageFullName}|{App.Name}";
 
         public string SizeText
         {
@@ -117,6 +121,7 @@ public partial class MainWindow
             sizeMeasured = true;
             if (bytes > 0) measuredBytes = bytes;
             PropertyChanged?.Invoke(this, new(nameof(EffectiveBytes)));
+            PropertyChanged?.Invoke(this, new(nameof(IsMeasuring)));
             PropertyChanged?.Invoke(this, new(nameof(SizeText)));
         }
 
@@ -137,6 +142,43 @@ public partial class MainWindow
     private bool storeAppsLoading;
     private CancellationTokenSource? appEnrichCts;
     private CancellationTokenSource? skipUninstallWaitCts;
+    private AppSortField currentAppSortField = AppSortField.Size;
+    private bool currentAppSortDescending = true;
+    private bool syncingAppSortUi;
+    private bool syncingAppSelection;
+    private bool appSizeMeasuringActive;
+    private int appMeasuredDoneCount;
+    private int appMeasuredTotalCount;
+    private System.Windows.Threading.DispatcherTimer? appResortTimer;
+    private bool appResortPending;
+
+    private void StopAppResortTimer()
+    {
+        appResortPending = false;
+        if (appResortTimer != null)
+            appResortTimer.Stop();
+    }
+
+    private void ScheduleAppResort()
+    {
+        appResortPending = true;
+        if (appResortTimer == null)
+        {
+            appResortTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(400)
+            };
+            appResortTimer.Tick += (_, _) =>
+            {
+                appResortTimer.Stop();
+                if (!appResortPending) return;
+                appResortPending = false;
+                FilterApps(preserveSelection: true);
+            };
+        }
+        if (!appResortTimer.IsEnabled)
+            appResortTimer.Start();
+    }
 
     private async Task RefreshAppsAsync()
     {
@@ -176,6 +218,7 @@ public partial class MainWindow
 
     private void StartAppEnrichment(IReadOnlyList<AppRowItem> rows)
     {
+        StopAppResortTimer();
         appEnrichCts?.Cancel();
         appEnrichCts?.Dispose();
         var cts = new CancellationTokenSource();
@@ -200,42 +243,62 @@ public partial class MainWindow
             }
         }, token);
 
-        // Stream 2: background directory size measurement
+        var toMeasure = prioritized
+            .Where(r => r.PendingRecord == null && r.App.EstimatedBytes <= 0 && !string.IsNullOrWhiteSpace(r.App.Location) && Directory.Exists(r.App.Location))
+            .ToArray();
+
+        if (toMeasure.Length == 0)
+        {
+            appSizeMeasuringActive = false;
+            appMeasuredDoneCount = 0;
+            appMeasuredTotalCount = 0;
+            FilterApps(preserveSelection: true);
+            return;
+        }
+
+        appSizeMeasuringActive = true;
+        appMeasuredDoneCount = 0;
+        appMeasuredTotalCount = toMeasure.Length;
+        UpdateAppInventorySummary();
+
+        // Stream 2: background directory size measurement with 400ms throttled resort
         _ = Task.Run(async () =>
         {
             var semaphore = new SemaphoreSlim(4);
-            var tasks = prioritized.Select(async row =>
+            var tasks = toMeasure.Select(async row =>
             {
                 if (token.IsCancellationRequested) return;
-                if (row.App.EstimatedBytes > 0 || string.IsNullOrWhiteSpace(row.App.Location) || !Directory.Exists(row.App.Location))
-                    return;
-
                 await semaphore.WaitAsync(token);
+                long bytes = 0;
                 try
                 {
                     if (token.IsCancellationRequested) return;
-                    var bytes = TryLookupSizeFromDiskScan(row.App.Location)
-                                ?? FolderMigrationService.ComputeDirectorySize(row.App.Location, token);
-
-                    await Dispatcher.InvokeAsync(() =>
-                    {
-                        if (!token.IsCancellationRequested) row.SetMeasuredBytes(bytes);
-                    });
+                    bytes = TryLookupSizeFromDiskScan(row.App.Location)
+                            ?? FolderMigrationService.ComputeDirectorySize(row.App.Location, token);
                 }
-                catch (OperationCanceledException) { }
+                catch (OperationCanceledException) { return; }
                 catch { }
                 finally
                 {
                     semaphore.Release();
                 }
+
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (token.IsCancellationRequested) return;
+                    row.SetMeasuredBytes(bytes);
+                    appMeasuredDoneCount++;
+                    ScheduleAppResort();
+                });
             });
 
             try { await Task.WhenAll(tasks); } catch (OperationCanceledException) { }
             await Dispatcher.InvokeAsync(() =>
             {
-                if (AppsGrid?.ItemsSource is IReadOnlyList<AppRowItem> shown)
-                    AppsGrid.Tag = shown.Select(r => r.EffectiveBytes).DefaultIfEmpty(0).Max();
-                UpdateAppInventorySummary();
+                if (token.IsCancellationRequested) return;
+                StopAppResortTimer();
+                appSizeMeasuringActive = false;
+                FilterApps(preserveSelection: true);
             });
         }, token);
     }
@@ -309,9 +372,10 @@ public partial class MainWindow
             FilterApps();
     }
 
-    private void FilterApps()
+    private void FilterApps(bool preserveSelection = true)
     {
         if (AppsGrid == null || Search == null) return;
+        var selectedKey = preserveSelection ? (AppsGrid.SelectedItem as AppRowItem)?.RowKey : null;
         var mode = GetCurrentAppFilterMode();
         var query = Search.Text.Trim();
 
@@ -339,21 +403,53 @@ public partial class MainWindow
                 r.App.Location.Contains(query, StringComparison.OrdinalIgnoreCase));
         }
 
-        var sortIndex = AppSortCombo?.SelectedIndex ?? 0;
-        var ordered = mode == AppFilterMode.PendingResidue && sortIndex == 0
-            ? source
-            : sortIndex switch
-            {
-                0 => source.OrderByDescending(r => r.EffectiveBytes).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
-                1 => source.OrderByDescending(r => r.SortDateText, StringComparer.Ordinal).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
-                _ => source.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
-            };
+        IReadOnlyList<AppRowItem> result = mode == AppFilterMode.PendingResidue && currentAppSortField == AppSortField.Size && currentAppSortDescending
+            ? source.ToArray()
+            : AppSortHelper.Sort(
+                source,
+                currentAppSortField,
+                currentAppSortDescending,
+                r => r.EffectiveBytes,
+                r => r.IsMeasuring,
+                r => r.Name,
+                r => r.SortDateText,
+                r => r.Version);
 
-        var result = ordered.ToArray();
         AppsGrid.Tag = result.Select(r => r.EffectiveBytes).DefaultIfEmpty(0).Max();
-        AppsGrid.ItemsSource = result;
+        syncingAppSelection = true;
+        try
+        {
+            AppsGrid.ItemsSource = result;
+            if (!string.IsNullOrEmpty(selectedKey))
+            {
+                var matched = result.FirstOrDefault(r => r.RowKey == selectedKey);
+                if (matched != null)
+                    AppsGrid.SelectedItem = matched;
+            }
+        }
+        finally { syncingAppSelection = false; }
+
+        SyncAppsColumnSortArrows();
         UpdateAppInventorySummary();
         UpdateUninstallerActionButtons(AppsGrid.SelectedItem as AppRowItem);
+    }
+
+    private void SyncAppsColumnSortArrows()
+    {
+        if (AppsGrid == null) return;
+        var targetMember = currentAppSortField switch
+        {
+            AppSortField.InstallDate => "SortDateText",
+            AppSortField.Name => "Name",
+            AppSortField.Version => "Version",
+            _ => "EffectiveBytes"
+        };
+        foreach (var col in AppsGrid.Columns)
+        {
+            col.SortDirection = col.SortMemberPath == targetMember
+                ? (currentAppSortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending)
+                : null;
+        }
     }
 
     private void UpdateAppInventorySummary()
@@ -369,9 +465,12 @@ public partial class MainWindow
             return;
         }
         var orphanCount = desktopRows.Count(r => r.App.IsOrphaned);
-        AppInventorySummary.Text = orphanCount > 0
+        var baseText = orphanCount > 0
             ? $"当前显示 {shown.Count} 款（约 {Format.Bytes(totalBytes)}）· 发现 {orphanCount} 个失效项"
             : $"当前显示 {shown.Count} 款软件 · 合计占用约 {Format.Bytes(totalBytes)}";
+        if (appSizeMeasuringActive && appMeasuredTotalCount > 0)
+            baseText += $" · 正在测算目录大小 ({appMeasuredDoneCount}/{appMeasuredTotalCount})…";
+        AppInventorySummary.Text = baseText;
     }
 
     private void UpdateElevateButtonVisibility()
@@ -399,7 +498,55 @@ public partial class MainWindow
 
     private void OnSearch(object sender, TextChangedEventArgs e) => FilterApps();
     private async void OnRefreshApps(object sender, RoutedEventArgs e) { if (!busy) await RefreshAppsAsync(); }
-    private void OnAppSortChanged(object sender, SelectionChangedEventArgs e) => FilterApps();
+
+    private void OnAppSortChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingAppSortUi || AppSortCombo == null) return;
+        (currentAppSortField, currentAppSortDescending) = AppSortCombo.SelectedIndex switch
+        {
+            1 => (AppSortField.InstallDate, true),
+            2 => (AppSortField.Name, false),
+            _ => (AppSortField.Size, true)
+        };
+        FilterApps(preserveSelection: true);
+    }
+
+    private void OnAppsGridSorting(object sender, DataGridSortingEventArgs e)
+    {
+        e.Handled = true;
+        var nextField = e.Column.SortMemberPath switch
+        {
+            "SortDateText" => AppSortField.InstallDate,
+            "Name" => AppSortField.Name,
+            "Version" => AppSortField.Version,
+            _ => AppSortField.Size
+        };
+
+        if (currentAppSortField == nextField)
+            currentAppSortDescending = !currentAppSortDescending;
+        else
+        {
+            currentAppSortField = nextField;
+            currentAppSortDescending = nextField is AppSortField.Size or AppSortField.InstallDate;
+        }
+
+        if (AppSortCombo != null && nextField != AppSortField.Version)
+        {
+            syncingAppSortUi = true;
+            try
+            {
+                AppSortCombo.SelectedIndex = nextField switch
+                {
+                    AppSortField.InstallDate => 1,
+                    AppSortField.Name => 2,
+                    _ => 0
+                };
+            }
+            finally { syncingAppSortUi = false; }
+        }
+
+        FilterApps(preserveSelection: true);
+    }
 
     private async void OnAppFilterChanged(object sender, RoutedEventArgs e)
     {
@@ -410,6 +557,7 @@ public partial class MainWindow
 
     private void OnAppSelected(object sender, SelectionChangedEventArgs e)
     {
+        if (syncingAppSelection) return;
         var row = AppsGrid?.SelectedItem as AppRowItem;
         UpdateUninstallerActionButtons(row);
         if (row == null) return;

@@ -15,21 +15,15 @@ public sealed class SunburstControl : FrameworkElement
     private const double HoverExpandPx = 4.0;
     private const double AnimDurationMs = 180.0;
 
-    private static readonly string[] TonalKeys =
-    [
-        "ChartTonal1",
-        "ChartTonal2",
-        "ChartTonal3",
-        "ChartTonal4",
-        "ChartTonal5"
-    ];
+    private static readonly string[] TonalKeys = [];
 
     private sealed class ArcSegmentItem
     {
         public ScanNode? Node { get; init; }
         public ScanNode? TopAncestor { get; init; }
         public int Ring { get; init; }
-        public int TonalIndex { get; init; }
+        public int FamilyIndex { get; init; }
+        public int SiblingIndex { get; init; }
         public string Name { get; init; } = "";
         public long Bytes { get; init; }
         public double RatioOfTotal { get; init; }
@@ -103,7 +97,7 @@ public sealed class SunburstControl : FrameworkElement
         representedBytes = ordered.Sum(n => n.Bytes);
         if (representedBytes > 0)
         {
-            BuildRing(ordered, 0, -90d, 360d, representedBytes, tonalIndex: -1, topAncestor: null, maxItems: 14);
+            BuildRing(ordered, 0, -90d, 360d, representedBytes, familyIndex: -1, topAncestor: null, maxItems: 14);
         }
 
         UpdateAnimationTargets();
@@ -135,8 +129,20 @@ public sealed class SunburstControl : FrameworkElement
 
     internal static Color GetTonalColor(int tonalIndex)
     {
-        var idx = Math.Clamp(tonalIndex, 0, TonalKeys.Length - 1);
-        return ThemeManager.GetColor(TonalKeys[idx]);
+        return ChartPalette.GetColor(Math.Max(0, tonalIndex));
+    }
+
+    private ScanNode? ResolveFocusedVisibleNode(ScanNode? target)
+    {
+        if (target == null || segments.Count == 0) return null;
+        var cursor = target;
+        while (cursor != null)
+        {
+            if (segments.Any(s => ReferenceEquals(s.Node, cursor)))
+                return cursor;
+            cursor = cursor.Parent;
+        }
+        return null;
     }
 
     private void BuildRing(
@@ -145,7 +151,7 @@ public sealed class SunburstControl : FrameworkElement
         double startDeg,
         double spanDeg,
         long totalBytes,
-        int tonalIndex,
+        int familyIndex,
         ScanNode? topAncestor,
         int maxItems)
     {
@@ -178,7 +184,8 @@ public sealed class SunburstControl : FrameworkElement
             var sweep = spanDeg * node.Bytes / parentSum;
             if (sweep <= 0.15) continue;
 
-            var itemTonal = ring == 0 ? Math.Min(i, TonalKeys.Length - 1) : tonalIndex;
+            var itemFamily = ring == 0 ? i : familyIndex;
+            var siblingIdx = ring == 0 ? 0 : i;
             var top = ring == 0 ? node : topAncestor;
             var isSafe = IsSafeCleanNode(node, safeHighlights, ring);
 
@@ -187,7 +194,8 @@ public sealed class SunburstControl : FrameworkElement
                 Node = node,
                 TopAncestor = top,
                 Ring = ring,
-                TonalIndex = itemTonal,
+                FamilyIndex = itemFamily,
+                SiblingIndex = siblingIdx,
                 Name = node.Name,
                 Bytes = node.Bytes,
                 RatioOfTotal = totalBytes > 0 ? node.Bytes * 100d / totalBytes : 0d,
@@ -204,7 +212,7 @@ public sealed class SunburstControl : FrameworkElement
                 {
                     var subSum = subChildren.Sum(c => c.Bytes);
                     var effectiveSpan = Math.Min(sweep, sweep * subSum / node.Bytes);
-                    BuildRing(subChildren, ring + 1, cursor, effectiveSpan, totalBytes, itemTonal, top, maxItems: 10);
+                    BuildRing(subChildren, ring + 1, cursor, effectiveSpan, totalBytes, itemFamily, top, maxItems: 10);
                 }
             }
 
@@ -221,7 +229,8 @@ public sealed class SunburstControl : FrameworkElement
                     Node = null,
                     TopAncestor = topAncestor,
                     Ring = ring,
-                    TonalIndex = TonalKeys.Length - 1,
+                    FamilyIndex = ring == 0 ? -1 : familyIndex,
+                    SiblingIndex = visible.Count,
                     Name = $"其他 {smallCount:N0} 项",
                     Bytes = smallBytes,
                     RatioOfTotal = totalBytes > 0 ? smallBytes * 100d / totalBytes : 0d,
@@ -236,9 +245,10 @@ public sealed class SunburstControl : FrameworkElement
 
     private void UpdateAnimationTargets()
     {
+        var focusedNode = ResolveFocusedVisibleNode(selectedNode);
         foreach (var seg in segments)
         {
-            var isFocused = (seg.Node != null && ReferenceEquals(seg.Node, selectedNode)) || ReferenceEquals(seg, hoveredSegment);
+            var isFocused = (seg.Node != null && ReferenceEquals(seg.Node, focusedNode)) || ReferenceEquals(seg, hoveredSegment);
             seg.ExpandTarget = isFocused ? 1d : 0d;
             if (ThemeManager.DisableAnimations)
                 seg.ExpandProgress = seg.ExpandTarget;
@@ -320,8 +330,13 @@ public sealed class SunburstControl : FrameworkElement
 
         var accentColor = ThemeManager.GetColor("AccentPrimaryBrush");
         var safeColor = ThemeManager.GetColor("SafeFocalBrush");
-        var accentBorderPen = new Pen(ThemeManager.FrozenBrush(accentColor), 1.6);
+        var innerContrastColor = ThemeManager.IsDark ? Color.FromArgb(220, 255, 255, 255) : Color.FromArgb(235, 255, 255, 255);
+        var accentBorderPen = new Pen(ThemeManager.FrozenBrush(accentColor), 2.1);
         accentBorderPen.Freeze();
+        var innerBorderPen = new Pen(ThemeManager.FrozenBrush(innerContrastColor), 3.6);
+        innerBorderPen.Freeze();
+        var focusedNode = ResolveFocusedVisibleNode(selectedNode);
+        var focusedOverlays = new List<StreamGeometry>();
 
         foreach (var seg in segments)
         {
@@ -333,41 +348,43 @@ public sealed class SunburstControl : FrameworkElement
             seg.InnerRadius = rIn;
             seg.OuterRadius = rOut + expand;
 
-            var isSelected = seg.Node != null && ReferenceEquals(seg.Node, selectedNode);
+            var isSelected = seg.Node != null && ReferenceEquals(seg.Node, focusedNode);
             var isHovered = ReferenceEquals(seg, hoveredSegment);
             var isFocused = isSelected || isHovered;
-            var isHoverOnly = isHovered && !isSelected && selectedNode != null;
 
             Color fillColor;
-            double alpha = seg.Ring switch { 0 => 1.0, 1 => 0.82, _ => 0.64 };
-
             if (seg.IsSafeHighlight)
             {
                 fillColor = safeColor;
-                if (seg.Ring > 0) alpha = Math.Max(0.72, alpha);
-            }
-            else if (isSelected)
-            {
-                fillColor = accentColor;
-                alpha = seg.Ring == 0 ? 0.90 : 0.86;
-            }
-            else if (isHoverOnly)
-            {
-                fillColor = accentColor;
-                alpha = 0.52;
+                if (seg.Ring > 0)
+                {
+                    var hsl = ChartColorModel.RgbToHsl(new RgbColor(safeColor.R, safeColor.G, safeColor.B));
+                    var lShift = (seg.SiblingIndex % 2 == 0 ? 0.045 : -0.045) + (ThemeManager.IsDark ? -0.04 * seg.Ring : 0.05 * seg.Ring);
+                    var adjusted = ChartColorModel.HslToRgb(hsl.H, Math.Clamp(hsl.S - 0.04 * seg.Ring, 0.35, 0.90), Math.Clamp(hsl.L + lShift, 0.25, 0.78));
+                    fillColor = Color.FromRgb(adjusted.R, adjusted.G, adjusted.B);
+                }
             }
             else
             {
-                fillColor = GetTonalColor(seg.TonalIndex);
+                fillColor = ChartPalette.GetColor(seg.FamilyIndex, seg.Ring, seg.SiblingIndex, seg.IsAggregate);
             }
 
-            var appliedColor = Color.FromArgb((byte)Math.Round(Math.Clamp(alpha, 0.25, 1.0) * 255), fillColor.R, fillColor.G, fillColor.B);
-            var fillBrush = ThemeManager.FrozenBrush(appliedColor);
+            if (isFocused)
+                fillColor = ChartPalette.BoostForFocus(fillColor);
+
+            var fillBrush = ThemeManager.FrozenBrush(fillColor);
             var geom = CreateAnnulusSector(centerPoint, seg.InnerRadius, seg.OuterRadius, seg.StartAngleDeg, seg.SweepAngleDeg);
             dc.DrawGeometry(fillBrush, ringGapPen, geom);
 
-            if ((seg.IsSafeHighlight && isFocused) || isHoverOnly)
-                dc.DrawGeometry(null, accentBorderPen, geom);
+            if (isFocused)
+                focusedOverlays.Add(geom);
+        }
+
+        // 双层高对比焦点描边置于最上层，确保不被相邻扇区遮挡且保留原家族色系
+        foreach (var geom in focusedOverlays)
+        {
+            dc.DrawGeometry(null, innerBorderPen, geom);
+            dc.DrawGeometry(null, accentBorderPen, geom);
         }
 
         DrawCenterHub(dc, centerPoint, innerHoleRadius);

@@ -134,3 +134,47 @@ public sealed class NullOrEmptyToVisibilityConverter : IValueConverter
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
 }
+
+public sealed class TreeIndentConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var depth = value is int d ? d : 0;
+        return new Thickness(Math.Max(0, depth) * 16, 0, 0, 0);
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
+public sealed class BoolToExpandGlyphConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is true ? "\uE70D" : "\uE76C";
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
+public sealed class FamilyColorBrushConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (values.Length < 5)
+            return ThemeManager.GetBrush("ChartTonal2");
+
+        var familyIndex = values[0] is int f ? f : -1;
+        var depth = values[1] is int d ? d : 0;
+        var siblingIndex = values[2] is int s ? s : 0;
+        var badgeKind = values[3]?.ToString() ?? "";
+        var isOverflow = values[4] is true;
+
+        if (badgeKind == "safe")
+            return ThemeManager.GetBrush("SafeFocalBrush");
+        if (isOverflow || familyIndex < 0)
+            return ThemeManager.GetBrush("ChartTonal2");
+
+        return ChartPalette.GetBrush(familyIndex, depth, siblingIndex);
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}

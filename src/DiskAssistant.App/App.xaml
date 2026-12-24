@@ -16,6 +16,9 @@
       <local:NodeGlyphConverter x:Key="NodeGlyph"/>
       <local:RelativePercentConverter x:Key="RelativePercent"/>
       <local:IsGrowthSurgeConverter x:Key="IsGrowthSurge"/>
+      <local:TreeIndentConverter x:Key="TreeIndent"/>
+      <local:BoolToExpandGlyphConverter x:Key="ExpandGlyph"/>
+      <local:FamilyColorBrushConverter x:Key="FamilyBrush"/>
 
       <!-- 基础排版与窗口 -->
       <Style TargetType="Window">

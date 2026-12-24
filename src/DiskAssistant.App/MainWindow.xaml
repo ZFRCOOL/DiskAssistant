@@ -297,12 +297,16 @@
                         </Grid>
 
                         <DockPanel Grid.Row="2" Margin="2,6,2,0">
-                          <TextBlock x:Name="DiskFilterSummary" DockPanel.Dock="Right" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" TextWrapping="NoWrap"/>
+                          <TextBlock x:Name="DiskFilterSummary" DockPanel.Dock="Right" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" Margin="10,0,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentPrimaryBrush}" Margin="0,0,4,0"/>
-                            <TextBlock Text="焦点" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,10,0" TextWrapping="NoWrap"/>
-                            <Ellipse Width="7" Height="7" Fill="{DynamicResource SafeFocalBrush}" Margin="0,0,4,0"/>
-                            <TextBlock Text="可安全清理" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" TextWrapping="NoWrap"/>
+                            <Ellipse Width="6.5" Height="6.5" Fill="#4C6EF5" Margin="0,0,2,0"/>
+                            <Ellipse Width="6.5" Height="6.5" Fill="#15AABF" Margin="0,0,2,0"/>
+                            <Ellipse Width="6.5" Height="6.5" Fill="#F59F00" Margin="0,0,4,0"/>
+                            <TextBlock Text="同色归属" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,9,0" TextWrapping="NoWrap"/>
+                            <Ellipse Width="6.5" Height="6.5" Fill="Transparent" Stroke="{DynamicResource AccentPrimaryBrush}" StrokeThickness="1.5" Margin="0,0,4,0"/>
+                            <TextBlock Text="焦点" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" Margin="0,0,9,0" TextWrapping="NoWrap"/>
+                            <Ellipse Width="6.5" Height="6.5" Fill="{DynamicResource SafeFocalBrush}" Margin="0,0,4,0"/>
+                            <TextBlock Text="可清理" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" TextWrapping="NoWrap"/>
                           </StackPanel>
                         </DockPanel>
                       </Grid>
@@ -322,8 +326,10 @@
                                   SelectionChanged="OnLargeFileSelected"
                                   MouseDoubleClick="OnDiskOpen"
                                   PreviewMouseRightButtonDown="OnLargeFilesGridPreviewMouseRightButtonDown"
+                                  PreviewKeyDown="OnLargeFilesGridPreviewKeyDown"
                                   ContextMenuOpening="OnLargeFilesGridContextMenuOpening"
-                                  RowHeight="50"
+                                  Sorting="OnLargeFilesGridSorting"
+                                  RowHeight="48"
                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                           <DataGrid.ContextMenu>
                             <ContextMenu x:Name="DiskNodeContextMenu">
@@ -343,36 +349,133 @@
                             <DataGridTemplateColumn Header="名称与说明" Width="*" SortMemberPath="DisplayTitle">
                               <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Node, Converter={StaticResource NodeGlyph}}"
-                                               FontFamily="Segoe MDL2 Assets"
-                                               FontSize="15"
-                                               Margin="0,0,10,0"
-                                               VerticalAlignment="Center">
-                                      <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                          <Setter Property="Foreground" Value="{DynamicResource InkMutedBrush}"/>
+                                  <DockPanel LastChildFill="True" VerticalAlignment="Center" Margin="{Binding Depth, Converter={StaticResource TreeIndent}}">
+                                    <!-- 原地展开/收起箭头 -->
+                                    <Button DockPanel.Dock="Left"
+                                            Width="20" Height="20"
+                                            Padding="0"
+                                            Margin="0,0,2,0"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Focusable="False"
+                                            Cursor="Hand"
+                                            ToolTip="展开或收起子项（→/←）"
+                                            Click="OnTreeRowExpandClick">
+                                      <Button.Style>
+                                        <Style TargetType="Button">
+                                          <Setter Property="Visibility" Value="Hidden"/>
+                                          <Setter Property="Template">
+                                            <Setter.Value>
+                                              <ControlTemplate TargetType="Button">
+                                                <Border x:Name="ArrowBd" CornerRadius="4" Background="Transparent">
+                                                  <TextBlock Text="{Binding IsExpanded, Converter={StaticResource ExpandGlyph}}"
+                                                             FontFamily="Segoe MDL2 Assets"
+                                                             FontSize="9.5"
+                                                             Foreground="{DynamicResource InkMutedBrush}"
+                                                             HorizontalAlignment="Center"
+                                                             VerticalAlignment="Center"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                  <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="ArrowBd" Property="Background" Value="{DynamicResource SubtleHoverBrush}"/>
+                                                  </Trigger>
+                                                </ControlTemplate.Triggers>
+                                              </ControlTemplate>
+                                            </Setter.Value>
+                                          </Setter>
                                           <Style.Triggers>
-                                            <DataTrigger Binding="{Binding BadgeKind}" Value="safe">
-                                              <Setter Property="Foreground" Value="{DynamicResource SafeFocalBrush}"/>
+                                            <DataTrigger Binding="{Binding IsTreeMode}" Value="False">
+                                              <Setter Property="Visibility" Value="Collapsed"/>
                                             </DataTrigger>
-                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
-                                              <Setter Property="Foreground" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                            <DataTrigger Binding="{Binding CanExpand}" Value="True">
+                                              <Setter Property="Visibility" Value="Visible"/>
                                             </DataTrigger>
                                           </Style.Triggers>
                                         </Style>
-                                      </TextBlock.Style>
-                                    </TextBlock>
+                                      </Button.Style>
+                                    </Button>
+
+                                    <!-- 与左图严格对应的目录色系圆点 -->
+                                    <Border DockPanel.Dock="Left" Width="8" Height="8" CornerRadius="4" Margin="0,0,7,0" VerticalAlignment="Center">
+                                      <Border.Background>
+                                        <MultiBinding Converter="{StaticResource FamilyBrush}" Mode="OneWay">
+                                          <Binding Path="FamilyIndex" Mode="OneWay"/>
+                                          <Binding Path="Depth" Mode="OneWay"/>
+                                          <Binding Path="SiblingIndex" Mode="OneWay"/>
+                                          <Binding Path="BadgeKind" Mode="OneWay"/>
+                                          <Binding Path="IsOverflowPlaceholder" Mode="OneWay"/>
+                                          <Binding Path="ThemeVersion" Mode="OneWay"/>
+                                        </MultiBinding>
+                                      </Border.Background>
+                                      <Border.Style>
+                                        <Style TargetType="Border">
+                                          <Setter Property="Visibility" Value="Visible"/>
+                                          <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsOverflowPlaceholder}" Value="True">
+                                              <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                          </Style.Triggers>
+                                        </Style>
+                                      </Border.Style>
+                                    </Border>
+
+                                    <!-- 文件/文件夹矢量图标（避免 DataGrid 字体回退显示方框） -->
+                                    <Viewbox DockPanel.Dock="Left" Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                                      <Viewbox.Style>
+                                        <Style TargetType="Viewbox">
+                                          <Setter Property="Visibility" Value="Visible"/>
+                                          <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsOverflowPlaceholder}" Value="True">
+                                              <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                          </Style.Triggers>
+                                        </Style>
+                                      </Viewbox.Style>
+                                      <Path Width="16" Height="16" Stretch="Uniform" StrokeThickness="1.35" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                                        <Path.Style>
+                                          <Style TargetType="Path">
+                                            <Setter Property="Data" Value="M 4 2 H 10 L 13 5 V 14 H 4 Z M 10 2 V 5 H 13"/>
+                                            <Setter Property="Stroke" Value="{DynamicResource InkMutedBrush}"/>
+                                            <Setter Property="Fill" Value="Transparent"/>
+                                            <Style.Triggers>
+                                              <DataTrigger Binding="{Binding Node.IsDirectory}" Value="True">
+                                                <Setter Property="Data" Value="M 1.5 4.2 C 1.5 3.4 2.1 2.8 2.9 2.8 H 6.2 L 7.6 4.4 H 13.1 C 13.9 4.4 14.5 5.0 14.5 5.8 V 12.2 C 14.5 13.0 13.9 13.6 13.1 13.6 H 2.9 C 2.1 13.6 1.5 13.0 1.5 12.2 Z"/>
+                                              </DataTrigger>
+                                              <DataTrigger Binding="{Binding BadgeKind}" Value="safe">
+                                                <Setter Property="Stroke" Value="{DynamicResource SafeFocalBrush}"/>
+                                              </DataTrigger>
+                                              <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                <Setter Property="Stroke" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                              </DataTrigger>
+                                            </Style.Triggers>
+                                          </Style>
+                                        </Path.Style>
+                                      </Path>
+                                    </Viewbox>
+
                                     <StackPanel VerticalAlignment="Center">
-                                      <TextBlock Text="{Binding DisplayTitle}" FontWeight="Medium" FontSize="12.5" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-                                      <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                      <TextBlock Text="{Binding DisplayTitle}" FontSize="12.5" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                          <Style TargetType="TextBlock">
+                                            <Setter Property="FontWeight" Value="Medium"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource InkPrimaryBrush}"/>
+                                            <Style.Triggers>
+                                              <DataTrigger Binding="{Binding IsOverflowPlaceholder}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                              </DataTrigger>
+                                            </Style.Triggers>
+                                          </Style>
+                                        </TextBlock.Style>
+                                      </TextBlock>
+                                      <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,1.5,0,0"/>
                                     </StackPanel>
-                                  </StackPanel>
+                                  </DockPanel>
                                 </DataTemplate>
                               </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="占了多少" Width="102" SortMemberPath="Bytes">
+                            <DataGridTemplateColumn Header="占了多少" Width="106" SortMemberPath="Bytes">
                               <DataGridTemplateColumn.HeaderStyle>
                                 <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
                                   <Setter Property="HorizontalContentAlignment" Value="Right"/>
@@ -381,17 +484,33 @@
                               <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                   <StackPanel VerticalAlignment="Center">
+                                    <StackPanel.ToolTip>
+                                      <TextBlock>
+                                        <Run Text="{Binding SizeText, Mode=OneWay}"/>
+                                        <Run Text="  ·  占父级 "/>
+                                        <Run Text="{Binding PercentText, Mode=OneWay}"/>
+                                        <Run Text="  ·  占当前根 "/>
+                                        <Run Text="{Binding RootPercentText, Mode=OneWay}"/>
+                                      </TextBlock>
+                                    </StackPanel.ToolTip>
                                     <TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" FontSize="12" FontFamily="Cascadia Mono, Consolas, Segoe UI" TextAlignment="Right" TextWrapping="NoWrap"/>
-                                    <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100" Height="3" Margin="0,4,0,0" Background="{DynamicResource SubtleFillBrush}" BorderThickness="0">
+                                    <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100" Height="3.5" Margin="0,4,0,0" Background="{DynamicResource SubtleFillBrush}" BorderThickness="0">
+                                      <ProgressBar.Foreground>
+                                        <MultiBinding Converter="{StaticResource FamilyBrush}" Mode="OneWay">
+                                          <Binding Path="FamilyIndex" Mode="OneWay"/>
+                                          <Binding Path="Depth" Mode="OneWay"/>
+                                          <Binding Path="SiblingIndex" Mode="OneWay"/>
+                                          <Binding Path="BadgeKind" Mode="OneWay"/>
+                                          <Binding Path="IsOverflowPlaceholder" Mode="OneWay"/>
+                                          <Binding Path="ThemeVersion" Mode="OneWay"/>
+                                        </MultiBinding>
+                                      </ProgressBar.Foreground>
                                       <ProgressBar.Style>
                                         <Style TargetType="ProgressBar">
-                                          <Setter Property="Foreground" Value="{DynamicResource ChartTonal2}"/>
+                                          <Setter Property="Visibility" Value="Visible"/>
                                           <Style.Triggers>
-                                            <DataTrigger Binding="{Binding BadgeKind}" Value="safe">
-                                              <Setter Property="Foreground" Value="{DynamicResource SafeFocalBrush}"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
-                                              <Setter Property="Foreground" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                            <DataTrigger Binding="{Binding IsOverflowPlaceholder}" Value="True">
+                                              <Setter Property="Visibility" Value="Collapsed"/>
                                             </DataTrigger>
                                           </Style.Triggers>
                                         </Style>
@@ -853,6 +972,7 @@
                             MouseDoubleClick="OnAppsGridDoubleClick"
                             PreviewMouseRightButtonDown="OnAppsGridPreviewMouseRightButtonDown"
                             ContextMenuOpening="OnAppsGridContextMenuOpening"
+                            Sorting="OnAppsGridSorting"
                             RowHeight="52"
                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <DataGrid.ContextMenu>
@@ -871,7 +991,7 @@
                     </DataGrid.ContextMenu>
 
                     <DataGrid.Columns>
-                      <DataGridTemplateColumn Header="软件名称与安装位置" Width="*">
+                      <DataGridTemplateColumn Header="软件名称与安装位置" SortMemberPath="Name" Width="*">
                         <DataGridTemplateColumn.CellTemplate>
                           <DataTemplate>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -947,7 +1067,7 @@
                         </DataGridTemplateColumn.CellTemplate>
                       </DataGridTemplateColumn>
 
-                      <DataGridTextColumn Header="安装日期" Binding="{Binding InstallDateText}" Width="102">
+                      <DataGridTextColumn Header="安装日期" Binding="{Binding InstallDateText}" SortMemberPath="SortDateText" Width="102">
                         <DataGridTextColumn.ElementStyle>
                           <Style TargetType="TextBlock">
                             <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Segoe UI"/>
@@ -957,7 +1077,7 @@
                         </DataGridTextColumn.ElementStyle>
                       </DataGridTextColumn>
 
-                      <DataGridTextColumn Header="版本" Binding="{Binding Version}" Width="104">
+                      <DataGridTextColumn Header="版本" Binding="{Binding Version}" SortMemberPath="Version" Width="104">
                         <DataGridTextColumn.ElementStyle>
                           <Style TargetType="TextBlock">
                             <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Segoe UI"/>

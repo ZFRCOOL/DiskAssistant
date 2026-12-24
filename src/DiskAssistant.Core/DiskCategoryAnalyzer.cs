@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Security.Cryptography;
 
 namespace DiskAssistant.Core;
@@ -19,21 +20,80 @@ public record DuplicateGroup(int GroupNumber, string Sha256, long FileSize, IRea
     public long ReclaimableBytes => Math.Max(0, (Files.Count - 1L) * FileSize);
 }
 
-public sealed record DiskListItem(
-    ScanNode Node,
-    string DisplayTitle,
-    string Subtitle,
-    string BadgeText,
-    string BadgeKind,
-    int DuplicateGroupId = 0,
-    bool IsPrimaryDuplicate = false)
+public sealed class DiskListItem : INotifyPropertyChanged
 {
-    public string SizeText => Node.SizeText;
-    public long Bytes => Node.Bytes;
-    public double Percent => Node.Percent;
-    public string PercentText => Node.PercentText;
+    private bool isExpanded;
+    private int themeVersion;
+
+    public DiskListItem(
+        ScanNode node,
+        string displayTitle,
+        string subtitle,
+        string badgeText,
+        string badgeKind,
+        int duplicateGroupId = 0,
+        bool isPrimaryDuplicate = false)
+    {
+        Node = node;
+        DisplayTitle = displayTitle;
+        Subtitle = subtitle;
+        BadgeText = badgeText;
+        BadgeKind = badgeKind;
+        DuplicateGroupId = duplicateGroupId;
+        IsPrimaryDuplicate = isPrimaryDuplicate;
+    }
+
+    public ScanNode Node { get; }
+    public string DisplayTitle { get; }
+    public string Subtitle { get; }
+    public string BadgeText { get; }
+    public string BadgeKind { get; }
+    public int DuplicateGroupId { get; }
+    public bool IsPrimaryDuplicate { get; }
+
+    public int Depth { get; init; }
+    public int FamilyIndex { get; init; } = -1;
+    public int SiblingIndex { get; init; }
+    public bool CanExpand { get; init; }
+    public bool IsTreeMode { get; init; }
+    public bool IsOverflowPlaceholder { get; init; }
+    public ScanNode? OverflowParent { get; init; }
+    public int HiddenCount { get; init; }
+    public long HiddenBytes { get; init; }
+    public string RootPercentText { get; init; } = "";
+
+    public bool IsExpanded
+    {
+        get => isExpanded;
+        set
+        {
+            if (isExpanded == value) return;
+            isExpanded = value;
+            PropertyChanged?.Invoke(this, new(nameof(IsExpanded)));
+        }
+    }
+
+    public int ThemeVersion
+    {
+        get => themeVersion;
+        private set
+        {
+            if (themeVersion == value) return;
+            themeVersion = value;
+            PropertyChanged?.Invoke(this, new(nameof(ThemeVersion)));
+        }
+    }
+
+    public void NotifyThemeChanged() => ThemeVersion++;
+
+    public string SizeText => IsOverflowPlaceholder ? Format.Bytes(HiddenBytes) : Node.SizeText;
+    public long Bytes => IsOverflowPlaceholder ? HiddenBytes : Node.Bytes;
+    public double Percent => IsOverflowPlaceholder ? 0 : Node.Percent;
+    public string PercentText => IsOverflowPlaceholder ? "" : Node.PercentText;
     public string Path => Node.Path;
     public string DuplicateGroupLabel => DuplicateGroupId > 0 ? $"第 {DuplicateGroupId} 组" : "";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 public static class DiskCategoryAnalyzer
@@ -56,18 +116,40 @@ public static class DiskCategoryAnalyzer
     public static IReadOnlyList<DiskListItem> ToListItems(IEnumerable<ScanNode> nodes, bool includeFolderPath = false)
     {
         var items = new List<DiskListItem>();
-        foreach (var node in nodes)
+        var list = nodes as IList<ScanNode> ?? nodes.ToList();
+        var totalBytes = list.Sum(n => Math.Max(0, n.Bytes));
+        for (var i = 0; i < list.Count; i++)
         {
+            var node = list[i];
             var verdict = node.Verdict;
             var (badgeText, badgeKind) = SimplifyBadge(node, verdict);
-            var subtitle = includeFolderPath
-                ? $"{ShortParent(node.Path)}  ·  {node.Purpose}"
-                : node.LinkTarget != null
-                    ? $"已无感搬至 {node.LinkTarget}"
-                    : node.Purpose;
-            items.Add(new(node, node.Name, subtitle, badgeText, badgeKind));
+            var subtitle = BuildSubtitle(node, includeFolderPath);
+            var rootPct = totalBytes > 0 ? $"{node.Bytes * 100d / totalBytes:F1}%" : "";
+            items.Add(new DiskListItem(node, node.Name, subtitle, badgeText, badgeKind)
+            {
+                Depth = 0,
+                FamilyIndex = node.Bytes > 0 ? i : -1,
+                SiblingIndex = 0,
+                CanExpand = false,
+                IsTreeMode = false,
+                RootPercentText = rootPct
+            });
         }
         return items;
+    }
+
+    internal static (string BadgeText, string BadgeKind) DescribeBadge(ScanNode node) =>
+        SimplifyBadge(node, node.Verdict);
+
+    internal static string BuildSubtitle(ScanNode node, bool includeFolderPath = false)
+    {
+        if (includeFolderPath)
+            return $"{ShortParent(node.Path)}  ·  {node.Purpose}";
+        if (node.LinkTarget != null)
+            return $"已无感搬至 {node.LinkTarget}";
+        if (node.IsDirectory && node.Children.Count > 0)
+            return $"共 {node.Children.Count:N0} 项  ·  {node.Purpose}";
+        return node.Purpose;
     }
 
     public static IReadOnlyList<DiskListItem> Filter(

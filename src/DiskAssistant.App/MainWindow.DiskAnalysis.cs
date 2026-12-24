@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -39,6 +40,10 @@ public partial class MainWindow
     private bool syncingSelection;
     private string currentSelectedBadgeKind = "info";
     private IReadOnlySet<ScanNode>? currentSafeHighlights;
+    private readonly DiskTreeFlattener diskTree = new();
+    private readonly ObservableCollection<DiskListItem> diskTreeRows = [];
+    private DiskTreeSortField diskTreeSortField = DiskTreeSortField.Bytes;
+    private bool diskTreeSortDesc = true;
     private readonly Lazy<IReadOnlyList<string>> knownCacheRoots = new(() =>
         CacheService.Discover()
             .Select(r => Path.TrimEndingDirectorySeparator(Path.GetFullPath(r.Root)))
@@ -375,18 +380,16 @@ public partial class MainWindow
         var mappedDir = (!string.IsNullOrEmpty(currentDirPath) ? FindNodeByPath(full.Root, currentDirPath) : null) ?? full.Root;
         currentDirectory = mappedDir;
 
-        // 仅在仍停留在当前盘顶层浏览态时静默替换视图并保留选中项不闪烁
+        // 仅在仍停留在当前盘顶层浏览态时静默替换视图，保留已展开目录与选中项不闪烁
         if (currentFilter == DiskFilterKind.Folders && !busy)
         {
-            var sortedChildren = mappedDir.Children.OrderByDescending(n => n.Bytes).ToArray();
-            var items = DiskCategoryAnalyzer.ToListItems(sortedChildren);
             syncingSelection = true;
             try
             {
-                LargeFilesGrid.ItemsSource = items;
+                RebuildDiskTreeRows(mappedDir, preserveSelectionPath: selectedPath);
                 SyncChartsWithNodes(mappedDir.Children, mappedDir.Name, mappedDir.Parent != null);
                 var matchedItem = !string.IsNullOrEmpty(selectedPath)
-                    ? items.FirstOrDefault(i => i.Path.Equals(selectedPath, StringComparison.OrdinalIgnoreCase))
+                    ? diskTreeRows.FirstOrDefault(i => !i.IsOverflowPlaceholder && i.Path.Equals(selectedPath, StringComparison.OrdinalIgnoreCase))
                     : null;
                 if (matchedItem != null)
                 {
@@ -453,6 +456,8 @@ public partial class MainWindow
         selectedCanClean = false;
         selectedCanRecycle = false;
         selectedCanMigrate = false;
+        diskTree.Reset();
+        diskTreeRows.Clear();
         LargeFilesGrid.ItemsSource = null;
         currentSafeHighlights = null;
         DiskMap.SetNodes([]);
@@ -625,21 +630,43 @@ public partial class MainWindow
         SunburstMap?.SetNodes(nodeArray, title, allowGoUp, safeHighlights);
     }
 
+    private void RebuildDiskTreeRows(ScanNode directory, string? preserveSelectionPath = null, ScanNode? preserveSelectionNode = null)
+    {
+        var isPreview = diskResult?.IsPreview == true;
+        var built = diskTree.BuildVisibleRows(directory, isPreview, diskTreeSortField, diskTreeSortDesc);
+        diskTreeRows.Clear();
+        foreach (var row in built)
+            diskTreeRows.Add(row);
+
+        if (!ReferenceEquals(LargeFilesGrid.ItemsSource, diskTreeRows))
+            LargeFilesGrid.ItemsSource = diskTreeRows;
+
+        DiskListItem? restored = null;
+        if (preserveSelectionNode != null)
+            restored = diskTreeRows.FirstOrDefault(r => !r.IsOverflowPlaceholder && ReferenceEquals(r.Node, preserveSelectionNode));
+        if (restored == null && !string.IsNullOrEmpty(preserveSelectionPath))
+            restored = diskTreeRows.FirstOrDefault(r => !r.IsOverflowPlaceholder && r.Path.Equals(preserveSelectionPath, StringComparison.OrdinalIgnoreCase));
+
+        if (restored != null)
+            LargeFilesGrid.SelectedItem = restored;
+    }
+
     private void BrowseDirectory(ScanNode directory)
     {
         currentDirectory = directory;
-        var sortedChildren = directory.Children.OrderByDescending(n => n.Bytes).ToArray();
+        diskTree.Reset();
         SyncChartsWithNodes(directory.Children, directory.Name, directory.Parent != null);
         ToggleMapButton.IsEnabled = true;
         if (ChartSunburstButton != null) ChartSunburstButton.IsEnabled = true;
         LargeFilesGrid.SelectedItem = null;
-        LargeFilesGrid.ItemsSource = DiskCategoryAnalyzer.ToListItems(sortedChildren);
+        RebuildDiskTreeRows(directory);
         DiskBreadcrumb.Text = directory.Path;
         DiskBreadcrumb.ToolTip = directory.Path;
-        DiskFilterSummary.Text = $"共 {sortedChildren.Length} 项 · 双击进入";
+        DiskFilterSummary.Text = $"共 {directory.Children.Count} 项";
+        DiskFilterSummary.ToolTip = "点 ▸ 原地展开子项，双击文件夹进入下钻";
         DiskUpButton.IsEnabled = directory.Parent != null;
 
-        var firstNode = sortedChildren.FirstOrDefault(n => n.Bytes > 0);
+        var firstNode = directory.Children.Where(n => n.Bytes > 0).OrderByDescending(n => n.Bytes).FirstOrDefault();
         if (firstNode != null)
         {
             syncingSelection = true;
@@ -652,6 +679,103 @@ public partial class MainWindow
         }
         ShowAssessment(directory);
         UpdateDiskWaterline();
+    }
+
+    private async void OnTreeRowExpandClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((busy && !refreshingDisk) || diskFiltering || currentFilter != DiskFilterKind.Folders || currentDirectory == null) return;
+        if (sender is not FrameworkElement { DataContext: DiskListItem item } || item.IsOverflowPlaceholder || !item.CanExpand) return;
+
+        var targetNode = item.Node;
+        var targetPath = targetNode.Path;
+        var dirPath = currentDirectory.Path;
+
+        if (targetNode.Children.Count == 0 && diskResult?.IsPreview == true)
+        {
+            if (!await EnsureFullDiskResultAsync() || diskResult == null) return;
+            currentDirectory = FindNodeByPath(diskResult.Root, dirPath) ?? diskResult.Root;
+            targetNode = FindNodeByPath(diskResult.Root, targetPath) ?? targetNode;
+        }
+
+        var selectedPath = (LargeFilesGrid.SelectedItem as DiskListItem)?.Path;
+        diskTree.ToggleExpand(targetNode.Path);
+        syncingSelection = true;
+        try
+        {
+            RebuildDiskTreeRows(currentDirectory, preserveSelectionPath: selectedPath ?? targetNode.Path);
+        }
+        finally { syncingSelection = false; }
+    }
+
+    private void OnLargeFilesGridPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (currentFilter != DiskFilterKind.Folders || currentDirectory == null || (busy && !refreshingDisk) || diskFiltering) return;
+        if (LargeFilesGrid.SelectedItem is not DiskListItem item || item.IsOverflowPlaceholder) return;
+
+        if (e.Key == Key.Right && item.CanExpand)
+        {
+            if (!item.IsExpanded)
+            {
+                diskTree.SetExpanded(item.Node.Path, true);
+                syncingSelection = true;
+                try { RebuildDiskTreeRows(currentDirectory, preserveSelectionNode: item.Node); }
+                finally { syncingSelection = false; }
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.Left)
+        {
+            if (item.CanExpand && item.IsExpanded)
+            {
+                diskTree.SetExpanded(item.Node.Path, false);
+                syncingSelection = true;
+                try { RebuildDiskTreeRows(currentDirectory, preserveSelectionNode: item.Node); }
+                finally { syncingSelection = false; }
+                e.Handled = true;
+            }
+            else if (item.Depth > 0 && item.Node.Parent != null)
+            {
+                var parentRow = diskTreeRows.FirstOrDefault(r => !r.IsOverflowPlaceholder && ReferenceEquals(r.Node, item.Node.Parent));
+                if (parentRow != null)
+                {
+                    LargeFilesGrid.SelectedItem = parentRow;
+                    LargeFilesGrid.ScrollIntoView(parentRow);
+                    e.Handled = true;
+                }
+            }
+        }
+    }
+
+    private void OnLargeFilesGridSorting(object sender, DataGridSortingEventArgs e)
+    {
+        if (currentFilter != DiskFilterKind.Folders || currentDirectory == null) return;
+        e.Handled = true;
+
+        var member = e.Column.SortMemberPath;
+        var nextField = member switch
+        {
+            "DisplayTitle" => DiskTreeSortField.Name,
+            "BadgeText" => DiskTreeSortField.Verdict,
+            _ => DiskTreeSortField.Bytes
+        };
+
+        if (diskTreeSortField == nextField)
+            diskTreeSortDesc = !diskTreeSortDesc;
+        else
+        {
+            diskTreeSortField = nextField;
+            diskTreeSortDesc = nextField == DiskTreeSortField.Bytes;
+        }
+
+        foreach (var col in LargeFilesGrid.Columns)
+            col.SortDirection = null;
+        e.Column.SortDirection = diskTreeSortDesc ? ListSortDirection.Descending : ListSortDirection.Ascending;
+
+        var selectedPath = (LargeFilesGrid.SelectedItem as DiskListItem)?.Path;
+        syncingSelection = true;
+        try { RebuildDiskTreeRows(currentDirectory, preserveSelectionPath: selectedPath); }
+        finally { syncingSelection = false; }
     }
 
     private void RefreshActiveDiskView()
@@ -687,6 +811,16 @@ public partial class MainWindow
     private async void OnDiskOpen(object sender, MouseButtonEventArgs e)
     {
         if ((busy && !refreshingDisk) || diskFiltering) return;
+        // 避免快速点击树形展开箭头按钮时误触发双击下钻
+        if (e.OriginalSource is DependencyObject dep && FindVisualAncestor<Button>(dep) != null)
+            return;
+
+        if (LargeFilesGrid.SelectedItem is DiskListItem { IsOverflowPlaceholder: true, OverflowParent: { } overflowParent } && currentDirectory != null)
+        {
+            ExpandOverflowRow(overflowParent);
+            return;
+        }
+
         if (LargeFilesGrid.SelectedItem is DiskListItem { Node: { IsDirectory: true, LinkTarget: null } node })
         {
             var targetPath = node.Path;
@@ -702,6 +836,25 @@ public partial class MainWindow
             }
             BrowseDirectory(node);
         }
+    }
+
+    private void ExpandOverflowRow(ScanNode overflowParent)
+    {
+        if (currentDirectory == null) return;
+        var prevCount = diskTreeRows.Count(r => !r.IsOverflowPlaceholder && ReferenceEquals(r.Node.Parent, overflowParent));
+        diskTree.ExpandOverflow(overflowParent.Path);
+        syncingSelection = true;
+        try
+        {
+            RebuildDiskTreeRows(currentDirectory);
+            var newlyVisible = diskTreeRows.Where(r => !r.IsOverflowPlaceholder && ReferenceEquals(r.Node.Parent, overflowParent)).Skip(prevCount).FirstOrDefault();
+            if (newlyVisible != null)
+            {
+                LargeFilesGrid.SelectedItem = newlyVisible;
+                LargeFilesGrid.ScrollIntoView(newlyVisible);
+            }
+        }
+        finally { syncingSelection = false; }
     }
 
     private void OnDiskUp(object sender, RoutedEventArgs e)
@@ -951,6 +1104,12 @@ public partial class MainWindow
         if (syncingSelection) return;
         if (LargeFilesGrid.SelectedItem is DiskListItem item)
         {
+            if (item.IsOverflowPlaceholder && item.OverflowParent != null)
+            {
+                ExpandOverflowRow(item.OverflowParent);
+                return;
+            }
+
             syncingSelection = true;
             try
             {
@@ -968,17 +1127,32 @@ public partial class MainWindow
         syncingSelection = true;
         try
         {
-            if (LargeFilesGrid.ItemsSource is IEnumerable<DiskListItem> items)
+            if (currentFilter == DiskFilterKind.Folders && currentDirectory != null && !ReferenceEquals(node, currentDirectory))
+            {
+                // 若点击的是旭日图外环或矩阵图内部子块，自动展开右侧树表父路径并精确高亮定位
+                var direct = diskTreeRows.FirstOrDefault(i => !i.IsOverflowPlaceholder && ReferenceEquals(i.Node, node));
+                if (direct == null && IsDescendantOf(node, currentDirectory))
+                {
+                    diskTree.ExpandToNode(currentDirectory, node);
+                    RebuildDiskTreeRows(currentDirectory, preserveSelectionNode: node);
+                    direct = diskTreeRows.FirstOrDefault(i => !i.IsOverflowPlaceholder && ReferenceEquals(i.Node, node));
+                }
+                if (direct != null)
+                {
+                    LargeFilesGrid.SelectedItem = direct;
+                    LargeFilesGrid.ScrollIntoView(direct);
+                }
+            }
+            else if (LargeFilesGrid.ItemsSource is IEnumerable<DiskListItem> items)
             {
                 var list = items as IList<DiskListItem> ?? items.ToList();
-                var direct = list.FirstOrDefault(i => ReferenceEquals(i.Node, node));
+                var direct = list.FirstOrDefault(i => !i.IsOverflowPlaceholder && ReferenceEquals(i.Node, node));
                 if (direct == null)
                 {
-                    // 深层子扇区点击：向上回溯定位右侧列表中的顶层父行
                     var cursor = node.Parent;
                     while (cursor != null && direct == null)
                     {
-                        direct = list.FirstOrDefault(i => ReferenceEquals(i.Node, cursor));
+                        direct = list.FirstOrDefault(i => !i.IsOverflowPlaceholder && ReferenceEquals(i.Node, cursor));
                         cursor = cursor.Parent;
                     }
                 }
@@ -993,6 +1167,17 @@ public partial class MainWindow
             ShowAssessment(node);
         }
         finally { syncingSelection = false; }
+    }
+
+    private static bool IsDescendantOf(ScanNode node, ScanNode ancestor)
+    {
+        var cursor = node.Parent;
+        while (cursor != null)
+        {
+            if (ReferenceEquals(cursor, ancestor)) return true;
+            cursor = cursor.Parent;
+        }
+        return false;
     }
 
     private async void OnMapNodeOpened(ScanNode node)

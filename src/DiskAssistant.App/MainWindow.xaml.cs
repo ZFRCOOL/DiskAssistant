@@ -77,6 +77,11 @@ public partial class MainWindow : Window
         SyncThemeToggleState();
         foreach (var card in driveCards)
             card.RefreshThemeBrushes();
+        if (LargeFilesGrid?.ItemsSource is IEnumerable<DiskListItem> rows)
+        {
+            foreach (var row in rows)
+                row.NotifyThemeChanged();
+        }
         UpdateSelectedVerdictBadge(currentSelectedBadgeKind);
         UpdateMapToggleStyles();
         UpdateGuardDriveFlowHeader();
@@ -191,9 +196,28 @@ public partial class MainWindow : Window
                 SwitchMapMode(true);
                 if (DiskMap.Visibility != Visibility.Visible || LargeFilesGrid.Visibility != Visibility.Visible)
                     throw new InvalidOperationException("矩形图显示检查失败");
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                UpdateLayout();
+                SavePreview((FrameworkElement)Content, Path.Combine(output, "screen-0-treemap.png"));
                 SwitchMapMode(false);
                 if (SunburstMap.Visibility != Visibility.Visible || LargeFilesGrid.Visibility != Visibility.Visible)
                     throw new InvalidOperationException("旭日图与列表同屏检查失败");
+
+                // 校验树形原地展开并输出展开态截图
+                var beforeExpandCount = LargeFilesGrid.Items.Count;
+                var firstExpandable = diskTreeRows.FirstOrDefault(r => r.CanExpand && !r.IsOverflowPlaceholder);
+                if (firstExpandable != null)
+                {
+                    diskTree.SetExpanded(firstExpandable.Node.Path, true);
+                    RebuildDiskTreeRows(root, preserveSelectionNode: firstExpandable.Node);
+                    if (LargeFilesGrid.Items.Count <= beforeExpandCount)
+                        throw new InvalidOperationException("文件夹树原地展开检查失败");
+                    await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    UpdateLayout();
+                    SavePreview((FrameworkElement)Content, Path.Combine(output, "screen-0-tree-expanded.png"));
+                    diskTree.Reset();
+                    RebuildDiskTreeRows(root);
+                }
 
                 await SearchDiskAsync(true);
                 if (LargeFilesGrid.Items.Count != root.FileCount) throw new InvalidOperationException("全部文件视图检查失败");
@@ -475,9 +499,9 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (refreshingDisk || switchingDrive) { driveSwitchCts?.Cancel(); cancellation.Cancel(); inspectionCancellation?.Cancel(); folderSizeCancellation?.Cancel(); return; }
+        if (refreshingDisk || switchingDrive) { StopAppResortTimer(); driveSwitchCts?.Cancel(); cancellation.Cancel(); inspectionCancellation?.Cancel(); folderSizeCancellation?.Cancel(); return; }
         if (busy) { e.Cancel = true; ActionDialog.Info(this, "任务进行中", "请先停止当前检查或完成卸载向导，再关闭窗口。"); }
-        else { driveSwitchCts?.Cancel(); inspectionCancellation?.Cancel(); folderSizeCancellation?.Cancel(); }
+        else { StopAppResortTimer(); driveSwitchCts?.Cancel(); inspectionCancellation?.Cancel(); folderSizeCancellation?.Cancel(); }
     }
 
     private void OnCloseWindow(object sender, RoutedEventArgs e) => Close();
