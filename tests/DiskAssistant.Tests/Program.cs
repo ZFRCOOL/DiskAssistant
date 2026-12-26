@@ -345,11 +345,11 @@ Check(FileAnalyzer.Analyze(Path.Combine(localApp, "JianyingPro", "User Data", "C
 Check(FileAnalyzer.Analyze(Path.Combine(localApp, "npm-cache", "pkg.tgz"), false).Verdict == "可清理缓存", "识别 npm-cache 为可清理缓存");
 Check(FileAnalyzer.Analyze(Path.Combine(sysDrive, "Autodesk", "WI", "setup.cab"), false).Verdict == "可清理缓存", "识别 Autodesk\\WI 为可清理缓存");
 Check(FileAnalyzer.Analyze(Path.Combine(localApp, "Temp", "old.tmp"), false).Verdict == "可清理缓存", "识别用户 Temp 为可清理缓存");
-Check(FileAnalyzer.Analyze(@"C:\Users\ZFR\Documents\WeChat Files\wxid_demo\FileStorage\a.zip", false).Purpose.Contains("微信"), "识别微信聊天数据目录");
-Check(FileAnalyzer.Analyze(@"C:\Users\ZFR\.espressif\tools", true).Purpose.Contains("嵌入式"), "识别嵌入式开发环境目录");
-Check(FileAnalyzer.Analyze(@"C:\Users\ZFR\AppData\Local\ms-playwright\chromium", true).Purpose.Contains("Playwright"), "识别 Playwright 浏览器内核目录");
-Check(FileAnalyzer.Analyze(@"C:\Users\ZFR\.cache\modelscope\hub\models\demo\model.pt", false).Purpose.Contains("AI 模型") && !ScanCleanupService.IsStandaloneModel(@"C:\Users\ZFR\.cache\modelscope\hub\models\demo\model.pt"), "识别 ModelScope 模型并排除独立模型直接删除");
-Check(FileAnalyzer.Analyze(@"C:\Users\ZFR\.cache\codex-runtimes\v1", true).Purpose.Contains("Codex"), "识别 Codex Runtimes 缓存");
+Check(FileAnalyzer.Analyze(@"C:\Users\DemoUser\Documents\WeChat Files\wxid_demo\FileStorage\a.zip", false).Purpose.Contains("微信"), "识别微信聊天数据目录");
+Check(FileAnalyzer.Analyze(@"C:\Users\DemoUser\.espressif\tools", true).Purpose.Contains("嵌入式"), "识别嵌入式开发环境目录");
+Check(FileAnalyzer.Analyze(@"C:\Users\DemoUser\AppData\Local\ms-playwright\chromium", true).Purpose.Contains("Playwright"), "识别 Playwright 浏览器内核目录");
+Check(FileAnalyzer.Analyze(@"C:\Users\DemoUser\.cache\modelscope\hub\models\demo\model.pt", false).Purpose.Contains("AI 模型") && !ScanCleanupService.IsStandaloneModel(@"C:\Users\DemoUser\.cache\modelscope\hub\models\demo\model.pt"), "识别 ModelScope 模型并排除独立模型直接删除");
+Check(FileAnalyzer.Analyze(@"C:\Users\DemoUser\.cache\codex-runtimes\v1", true).Purpose.Contains("Codex"), "识别 Codex Runtimes 缓存");
 Check(FileAnalyzer.Analyze(Path.Combine(localApp, "JetBrains", "PyCharm2025.2", "caches", "a.dat"), false).Purpose.Contains("JetBrains"), "识别 JetBrains IDE 缓存");
 Check(FileAnalyzer.Analyze(@"E:\cache\precious.jpg", false).Verdict == "由你决定保留", "扩展规则后仍保护缓存目录内的个人媒体文件");
 var keepSandbox = args.Contains("--keep-sandbox");

@@ -48,7 +48,7 @@ internal static class M1GuardTests
         var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
             ["OLLAMA_MODELS"] = @"F:\OllamaModels",
-            ["PIP_CACHE_DIR"] = @"C:\Users\ZFR\AppData\Local\pip\Cache"
+            ["PIP_CACHE_DIR"] = @"C:\Users\DemoUser\AppData\Local\pip\Cache"
         };
         var guardRoot = Path.Combine(sandbox, "DiskGuard");
         var recovery = new RecoveryStore(Path.Combine(sandbox, "recovery"));
@@ -85,7 +85,7 @@ internal static class M1GuardTests
         foreach (var backup in backups)
             service.Rollback(backup, recovery);
 
-        check(env["PIP_CACHE_DIR"] == @"C:\Users\ZFR\AppData\Local\pip\Cache", "回滚恢复原指向 C 盘的环境变量值");
+        check(env["PIP_CACHE_DIR"] == @"C:\Users\DemoUser\AppData\Local\pip\Cache", "回滚恢复原指向 C 盘的环境变量值");
         check(!env.ContainsKey("HF_HOME"), "回滚删除原未设置的新增环境变量");
         check(recovery.ListEnvBackups().Count == 0, "回滚后清理对应恢复记录");
 
