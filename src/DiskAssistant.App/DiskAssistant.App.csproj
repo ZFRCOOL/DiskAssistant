@@ -3,7 +3,11 @@
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
     <AssemblyName>DiskAssistant</AssemblyName>
+    <ApplicationIcon>Assets\DiskAssistant.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\DiskAssistant.ico" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../DiskAssistant.Core/DiskAssistant.Core.csproj" />
   </ItemGroup>

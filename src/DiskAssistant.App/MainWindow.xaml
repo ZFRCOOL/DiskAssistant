@@ -5,6 +5,7 @@
         xmlns:local="clr-namespace:DiskAssistant.App"
         xmlns:controls="clr-namespace:DiskAssistant.App.Controls"
         Title="磁盘助手"
+        Icon="pack://application:,,,/Assets/DiskAssistant.ico"
         Width="1220" Height="860"
         MinWidth="980" MinHeight="640"
         WindowStyle="None"
@@ -36,11 +37,9 @@
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
 
-          <!-- 品牌头部：36x36 纯色哑光岩蓝圆角块 -->
+          <!-- 品牌头部：方案 A 原生矢量图标 -->
           <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="6,22,4,26" VerticalAlignment="Center">
-            <Border Width="36" Height="36" CornerRadius="10" Background="{DynamicResource AccentPrimaryBrush}" Margin="0,0,11,0">
-              <TextBlock Text="&#xEDA2;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
+            <controls:BrandIconControl Width="36" Height="36" CornerRadius="10" Margin="0,0,11,0"/>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="磁盘助手" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}"/>
               <TextBlock x:Name="AppVersionText" Text="" FontSize="10.5" Foreground="{DynamicResource InkMutedBrush}" Margin="0,1,0,0"/>

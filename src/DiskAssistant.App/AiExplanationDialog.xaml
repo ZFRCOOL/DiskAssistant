@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="AI 解释"
+        Icon="pack://application:,,,/Assets/DiskAssistant.ico"
         Width="700" Height="700" MinWidth="460" MinHeight="450"
         WindowStyle="None" ResizeMode="CanResize"
         WindowStartupLocation="CenterOwner"
